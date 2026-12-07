@@ -4195,3 +4195,153 @@ a:focus-visible {
     }
 }
 
+
+
+/* ERP PRODUCT DEMONSTRATION VIDEO */
+
+.erp-demo-section {
+  padding: 75px 0 85px;
+  background: #f5f7f8;
+}
+
+.erp-demo-heading {
+  max-width: 720px;
+  margin: 0 auto 35px;
+  text-align: center;
+}
+
+.erp-demo-heading h2 {
+  margin: 12px 0;
+  color: #102033;
+  font-size: clamp(1.8rem, 3vw, 2.6rem);
+  line-height: 1.2;
+}
+
+.erp-demo-heading p {
+  color: #647483;
+  line-height: 1.8;
+}
+
+.erp-demo-video-frame {
+  max-width: 1050px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid #e0e7ec;
+  border-radius: 14px;
+  background: #101f30;
+  box-shadow: 0 24px 60px rgba(16, 31, 48, 0.12);
+}
+
+.erp-demo-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #101f30;
+  object-fit: contain;
+}
+
+.erp-demo-note {
+  max-width: 850px;
+  margin: 18px auto 0;
+  color: #71808e;
+  font-size: 0.8rem;
+  line-height: 1.75;
+  text-align: center;
+}
+
+@media (max-width: 700px) {
+  .erp-demo-section {
+    padding: 50px 0 60px;
+  }
+
+  .erp-demo-heading {
+    margin-bottom: 25px;
+  }
+
+  .erp-demo-video-frame {
+    border-radius: 9px;
+  }
+}
+
+/* CONTACT ENQUIRY CARD REFINEMENT */
+.contact-enquiry-card {
+  font-family: inherit;
+}
+
+.contact-enquiry-card h2 {
+  font-family: inherit;
+  line-height: 1.25;
+}
+
+.contact-enquiry-card .contact-description {
+  margin: 0;
+  color: var(--muted);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.85;
+}
+
+.contact-enquiry-card .contact-form {
+  margin-top: 24px;
+  font-family: inherit;
+}
+
+.contact-enquiry-card .contact-form label {
+  font-family: inherit;
+  line-height: 1.5;
+}
+
+.contact-enquiry-card .contact-form input,
+.contact-enquiry-card .contact-form select,
+.contact-enquiry-card .contact-form textarea {
+  font-family: inherit;
+}
+
+.contact-email-direct {
+  display: grid;
+  gap: 8px;
+  margin-top: 25px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+
+.contact-email-direct > span {
+  color: var(--teal-dark);
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 1.4px;
+}
+
+.contact-email-address {
+  width: fit-content;
+  color: var(--navy);
+  font-size: 13px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.contact-email-address:hover {
+  color: var(--teal-dark);
+}
+
+.contact-enquiry-card .contact-form-note {
+  margin-top: 15px;
+}
+
+@media (max-width: 600px) {
+  .contact-enquiry-card .contact-form-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* CONTACT EMAIL TYPOGRAPHY REFINEMENT */
+.contact-email-direct > span {
+  font-size: 8px;
+  letter-spacing: 1px;
+}
+
+.contact-email-address {
+  font-size: 12px;
+  font-weight: 500;
+}

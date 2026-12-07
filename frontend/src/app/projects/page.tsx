@@ -1,4 +1,4 @@
-﻿import type { Metadata } from "next";
+import type { Metadata } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import PageHero from "@/components/PageHero";
@@ -186,6 +186,39 @@ export default function ProjectsPage() {
         </section>
       )}
 
+      <section className="erp-demo-section">
+        <div className="container">
+          <div className="erp-demo-heading">
+            <span className="eyebrow">PRODUCT WALKTHROUGH</span>
+            <h2>See the Medical Commerce ERP in action.</h2>
+            <p>
+              Watch a demonstration of the system interface and its business
+              workflows, including inventory, sales and financial management.
+            </p>
+          </div>
+
+          <div className="erp-demo-video-frame">
+            <video
+              className="erp-demo-video"
+              controls
+              preload="metadata"
+              playsInline
+              aria-label="Clarioft Medical Commerce ERP demonstration"
+            >
+              <source
+                src="/Clarioft_Medical_Commerce_ERP_Demo%20Illustration.mp4"
+                type="video/mp4"
+              />
+              Your browser does not support HTML video.
+            </video>
+          </div>
+
+          <p className="erp-demo-note">
+            The ERP is under active development. Features and integrations
+            shown in this demonstration may evolve as development continues.
+          </p>
+        </div>
+      </section>
       <section className="project-portfolio-section">
         <div className="container">
           <div className="page-section-heading">

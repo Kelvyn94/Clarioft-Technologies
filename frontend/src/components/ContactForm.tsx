@@ -24,18 +24,18 @@ export default function ContactForm() {
 
   return (
     <div className="contact-enquiry-card">
-      <span className="eyebrow">PROJECT ENQUIRY</span>
+      <span className="eyebrow">LET'S WORK TOGETHER</span>
 
-      <h2>Tell us what your business needs.</h2>
+      <h2>Let's bring your idea to life.</h2>
 
       <p>
-        Whether you need a business management system, custom software,
-        a website or workflow automation, tell us what you want to improve.
-        We can start by understanding your requirements.
+        Tell us about your business, the challenge you're facing, or
+        the solution you have in mind. We'll be happy to discuss how
+        technology can help.
       </p>
 
       <div className="contact-email-direct">
-        <span>EMAIL OUR TEAM DIRECTLY</span>
+        <span>GET IN TOUCH</span>
 
         <a
           href={emailLink}
@@ -46,8 +46,7 @@ export default function ContactForm() {
         </a>
 
         <p>
-          Your email application will open with a prepared enquiry.
-          Add your details and send it to our team.
+          Click below to send us your enquiry by email.
         </p>
       </div>
 
@@ -55,13 +54,12 @@ export default function ContactForm() {
         className="contact-submit-button contact-email-button"
         href={emailLink}
       >
-        Start your enquiry
+        Send us an enquiry
         <span aria-hidden="true">↗</span>
       </a>
 
       <p className="contact-form-note">
-        Prefer a quicker conversation? Use the WhatsApp button on this
-        website to contact our team directly.
+        You can also reach us through WhatsApp for a direct conversation.
       </p>
     </div>
   );

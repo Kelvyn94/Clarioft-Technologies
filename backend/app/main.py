@@ -1,5 +1,6 @@
 ﻿import logging
 import os
+from contextlib import asynccontextmanager
 from collections import defaultdict, deque
 from math import ceil
 from pathlib import Path
@@ -15,7 +16,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.marketing.router import router as marketing_router
-from app.marketing.mcp import router as marketing_mcp_router
+from app.marketing.mcp import mcp, mcp_app
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -28,14 +29,21 @@ _contact_attempts: dict[str, deque[float]] = defaultdict(deque)
 _rate_limit_lock = Lock()
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with mcp.session_manager.run():
+        yield
+
+
 app = FastAPI(
     title="Clarioft Technologies API",
     description="Official API for Clarioft Technologies.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.include_router(marketing_router)
-app.include_router(marketing_mcp_router, prefix="/api/marketing")
+app.mount("/api/marketing", mcp_app)
 
 allowed_origins = [
     origin.strip()

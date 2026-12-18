@@ -3,24 +3,29 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.pool import StaticPool
 from sqlalchemy.orm import sessionmaker
 
 from app.main import app
-from app.marketing.database import Base, get_db
+from app.marketing.database import Base, configure_database, get_db
 from app.marketing import models
 from app.marketing.router import hash_password
 
 
+@pytest.fixture(scope="module")
+def _shared_test_client():
+    # MCP's Streamable HTTP session manager is intentionally started once per app lifespan.
+    with TestClient(app, base_url="http://localhost") as test_client:
+        yield test_client
+
+
 @pytest.fixture()
-def client(monkeypatch):
-    engine = create_engine(
-        "sqlite://",
-        connect_args={"check_same_thread": False},
-        poolclass=StaticPool,
-    )
+def client(_shared_test_client, monkeypatch, tmp_path):
+    database_path = tmp_path / "marketing-test.db"
+    database_url = f"sqlite:///{database_path.as_posix()}"
+    engine = create_engine(database_url, connect_args={"check_same_thread": False})
     TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     Base.metadata.create_all(engine)
+    configure_database(database_url, reset=True)
 
     def override_get_db():
         db = TestingSession()
@@ -34,8 +39,7 @@ def client(monkeypatch):
     monkeypatch.setenv("MARKETING_ADMIN_PASSWORD_HASH", hash_password("correct horse battery staple"))
     monkeypatch.setenv("MARKETING_COOKIE_SECURE", "false")
 
-    with TestClient(app) as test_client:
-        yield test_client
+    yield _shared_test_client
 
     app.dependency_overrides.clear()
     Base.metadata.drop_all(engine)
@@ -181,17 +185,18 @@ def test_ai_status_reports_local_model_unconfigured(client, monkeypatch):
 
 
 def test_mcp_endpoint_requires_bearer_token(client, monkeypatch):
-    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough")
-    response = client.post("/api/marketing/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    response = client.post("/api/marketing/mcp", headers={"Accept": "application/json, text/event-stream"}, json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
     assert response.status_code == 401
 
 
 def test_mcp_initialize_and_list_tools(client, monkeypatch):
-    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough")
-    headers = {"Authorization": "Bearer test-secret-token-long-enough"}
-    initialized = client.post("/api/marketing/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}})
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {"Authorization": "Bearer test-secret-token-long-enough-0123456789", "Accept": "application/json, text/event-stream"}
+    initialized = client.post("/api/marketing/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}})
     assert initialized.status_code == 200
     assert initialized.json()["result"]["serverInfo"]["name"] == "clarioft-marketing-studio"
+    headers["MCP-Protocol-Version"] = initialized.json()["result"]["protocolVersion"]
     listed = client.post("/api/marketing/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
     names = [tool["name"] for tool in listed.json()["result"]["tools"]]
     assert "create_campaign_bundle" in names
@@ -200,8 +205,8 @@ def test_mcp_initialize_and_list_tools(client, monkeypatch):
 
 
 def test_mcp_campaign_bundle_saves_posts_as_drafts(client, monkeypatch):
-    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough")
-    headers = {"Authorization": "Bearer test-secret-token-long-enough"}
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {"Authorization": "Bearer test-secret-token-long-enough-0123456789", "Accept": "application/json, text/event-stream"}
     response = client.post("/api/marketing/mcp", headers=headers, json={
         "jsonrpc": "2.0", "id": 3, "method": "tools/call",
         "params": {"name": "create_campaign_bundle", "arguments": {
@@ -234,3 +239,30 @@ def test_authenticated_campaign_import_is_atomic_and_saves_drafts(client):
     assert payload["saved_as"] == "draft"
     assert len(payload["posts"]) == 2
     assert all(post["status"] == "draft" for post in payload["posts"])
+
+
+def test_mcp_exposes_read_only_brand_identity_resource(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {"Authorization": "Bearer test-secret-token-long-enough-0123456789", "Accept": "application/json, text/event-stream"}
+    listed = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 10, "method": "resources/list"
+    })
+    assert listed.status_code == 200
+    resources = listed.json()["result"]["resources"]
+    assert resources[0]["uri"] == "clarioft://brand/identity"
+
+    read = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 11, "method": "resources/read",
+        "params": {"uri": "clarioft://brand/identity"}
+    })
+    assert read.status_code == 200
+    brand_text = read.json()["result"]["contents"][0]["text"]
+    assert "#19C6B1" in brand_text
+    assert "three-bar" in brand_text.lower() or "three teal" in brand_text.lower()
+
+
+def test_mcp_rejects_get_transport_probe(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    # An unauthenticated GET must be rejected before the SDK opens an SSE stream.
+    response = client.get("/api/marketing/mcp")
+    assert response.status_code == 401

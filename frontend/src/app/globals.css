@@ -133,6 +133,31 @@ button {
   letter-spacing: 2.2px;
 }
 
+/* Keep the complete brand lockup readable on each surface. */
+.site-header .brand-copy strong {
+  color: #102438;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.85px;
+  line-height: 1.05;
+}
+
+.site-header .brand-copy small {
+  color: #526575;
+  font-size: 8px;
+  font-weight: 750;
+  letter-spacing: 2.35px;
+  line-height: 1.5;
+}
+
+.site-footer .brand-copy strong {
+  color: #ffffff;
+}
+
+.site-footer .brand-copy small {
+  color: #a8bac5;
+}
+
 .main-nav {
   display: flex;
   align-items: center;

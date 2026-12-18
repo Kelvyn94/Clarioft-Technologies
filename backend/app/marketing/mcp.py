@@ -21,7 +21,7 @@ from mcp.types import ToolAnnotations
 
 from app.marketing.database import configure_database, get_session_factory
 from app.marketing.models import MarketingCampaign, MarketingMediaAsset, MarketingPost
-from app.marketing.media import media_out, validate_canva_url
+from app.marketing.media import media_out, validate_canva_preview_url, validate_canva_url
 from app.marketing.router import _audit, _post_out
 
 mcp = MCPServer("clarioft-marketing-studio")
@@ -41,15 +41,20 @@ def _db_session():
     return factory()
 
 
-def _validate_platforms(platforms: list[str]) -> None:
-    if (
-        not isinstance(platforms, list)
-        or not platforms
-        or len(platforms) > 4
-        or len(platforms) != len(set(platforms))
-        or any(item not in _ALLOWED_PLATFORMS for item in platforms)
-    ):
-        raise ValueError("Choose one or more supported platforms without duplicates.")
+def _validate_platforms(platforms: list[str]) -> list[str]:
+    """Normalize platform spelling while preserving the API's canonical labels."""
+    if not isinstance(platforms, list) or not platforms or len(platforms) > 4:
+        raise ValueError("Choose between one and four supported platforms: Facebook, Instagram, LinkedIn or TikTok.")
+    canonical = {item.casefold(): item for item in _ALLOWED_PLATFORMS}
+    normalized: list[str] = []
+    for item in platforms:
+        if not isinstance(item, str) or item.strip().casefold() not in canonical:
+            raise ValueError("Unsupported platform. Use Facebook, Instagram, LinkedIn or TikTok.")
+        value = canonical[item.strip().casefold()]
+        if value in normalized:
+            raise ValueError(f"{value} was selected more than once. Choose each platform only once.")
+        normalized.append(value)
+    return normalized
 
 
 def _brand_identity() -> str:
@@ -88,6 +93,31 @@ def get_brand_identity() -> dict[str, str]:
         "source": "BRAND.md",
         "resource_uri": "clarioft://brand/identity",
         "brand_guide": _brand_identity(),
+    }
+
+
+@mcp.tool(
+    title="Get official Clarioft logo assets",
+    annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
+)
+def get_brand_assets() -> dict[str, Any]:
+    """Return public URLs for the exact approved Clarioft SVG mark and horizontal lockup.
+
+    Use the mark for compact placements and the horizontal lockup where the full wordmark is needed.
+    Do not redraw, recolour, crop, rotate or distort these source assets.
+    """
+    base = os.getenv("MARKETING_PUBLIC_BASE_URL", "https://clarioft-technologies.vercel.app").strip().rstrip("/")
+    if not base.startswith("https://"):
+        raise ValueError("MARKETING_PUBLIC_BASE_URL must be an HTTPS URL.")
+    return {
+        "source": "frontend/public/brand",
+        "assets": [
+            {"name": "official_three_bar_mark", "format": "svg", "url": f"{base}/brand/clarioft-mark.svg", "usage": "Compact logo symbol."},
+            {"name": "official_horizontal_lockup", "format": "svg", "url": f"{base}/brand/clarioft-logo.svg", "usage": "Full symbol and wordmark lockup."},
+        ],
+        "colours": {"teal": "#19C6B1", "navy": "#101F30", "deep_navy": "#0B1725"},
+        "tagline": "Simplifying Business Through Technology",
+        "note": "Use the original assets unchanged. The reference PNG is not exposed until it is deployed as a tracked public asset.",
     }
 
 
@@ -157,7 +187,7 @@ def create_post(
     clean_title = title.strip()
     if not 2 <= len(clean_title) <= 160 or len(caption) > 10000:
         raise ValueError("Post title or caption length is invalid.")
-    _validate_platforms(platforms)
+    platforms = _validate_platforms(platforms)
     with _db_session() as db:
         if campaign_id and not db.get(MarketingCampaign, campaign_id):
             raise ValueError("Campaign not found.")
@@ -190,7 +220,7 @@ def create_campaign_bundle(
         caption = str(item.get("caption", ""))
         if not 2 <= len(post_title) <= 160 or len(caption) > 10000:
             raise ValueError("A post title or caption length is invalid.")
-        _validate_platforms(item.get("platforms", []))
+        item["platforms"] = _validate_platforms(item.get("platforms", []))
 
     with _db_session() as db:
         try:
@@ -244,9 +274,12 @@ def attach_media_to_post(
     duration_seconds: int | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Attach an HTTPS Canva share link to a saved post. Types: image, canva_design, carousel (exactly 3 pages), video. This never publishes."""
+    """Attach a Canva asset to a saved post. Pass a full canva.com edit/share URL as share_url.
+    For thumbnails, pass the image URL returned by Canva read_design/get_design_pages (media.canva.com)
+    as preview_url; never pass the editable design URL as the preview. Carousel assets require 3 pages.
+    This never publishes."""
     if asset_type not in {"image", "canva_design", "carousel", "video"}:
-        raise ValueError("Unsupported asset_type.")
+        raise ValueError("Unsupported asset type. Choose image, canva_design, carousel or video.")
     clean_title = title.strip()
     if not 2 <= len(clean_title) <= 180:
         raise ValueError("Media title must be 2–180 characters.")
@@ -256,10 +289,16 @@ def attach_media_to_post(
         raise ValueError("page_count must be between 1 and 100.")
     if duration_seconds is not None and not 1 <= duration_seconds <= 3600:
         raise ValueError("duration_seconds must be between 1 and 3600.")
+    if metadata is not None and not isinstance(metadata, dict):
+        raise ValueError("Media metadata must be a JSON object.")
     if len(str(metadata or {}).encode("utf-8")) > 10000:
         raise ValueError("Media metadata is too large.")
+    if asset_type == "video":
+        ratio = (metadata or {}).get("aspect_ratio")
+        if ratio not in {"9:16", "PORTRAIT_9_16"}:
+            raise ValueError("Video assets must declare a vertical 9:16 aspect_ratio in metadata.")
     share = validate_canva_url(share_url, required=True)
-    preview = validate_canva_url(preview_url)
+    preview = validate_canva_preview_url(preview_url)
     with _db_session() as db:
         post = db.get(MarketingPost, post_id)
         if not post:
@@ -331,8 +370,7 @@ def update_post(
             raise ValueError("Caption must be 10,000 characters or fewer.")
         changes["caption"] = caption
     if platforms is not None:
-        _validate_platforms(platforms)
-        changes["platforms"] = platforms
+        changes["platforms"] = _validate_platforms(platforms)
     if not changes:
         raise ValueError("Provide at least one field to update.")
 

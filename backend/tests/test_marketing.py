@@ -229,6 +229,24 @@ def test_mcp_brand_identity_is_available_as_a_tool(client, monkeypatch):
     assert "#101F30" in guide
 
 
+def test_mcp_brand_assets_returns_exact_public_svg_urls(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {
+        "Authorization": "Bearer test-secret-token-long-enough-0123456789",
+        "Accept": "application/json, text/event-stream",
+    }
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 13, "method": "tools/call",
+        "params": {"name": "get_brand_assets", "arguments": {}},
+    })
+    assert response.status_code == 200
+    payload = json.loads(response.json()["result"]["content"][0]["text"])
+    assets = {item["name"]: item for item in payload["assets"]}
+    assert assets["official_three_bar_mark"]["url"].endswith("/brand/clarioft-mark.svg")
+    assert assets["official_horizontal_lockup"]["url"].endswith("/brand/clarioft-logo.svg")
+    assert payload["colours"]["teal"] == "#19C6B1"
+
+
 def test_mcp_campaign_bundle_saves_posts_as_drafts(client, monkeypatch):
     monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
     headers = {"Authorization": "Bearer test-secret-token-long-enough-0123456789", "Accept": "application/json, text/event-stream"}
@@ -247,6 +265,26 @@ def test_mcp_campaign_bundle_saves_posts_as_drafts(client, monkeypatch):
     assert payload["saved_as"] == "draft"
     assert len(payload["posts"]) == 2
     assert all(item["status"] == "draft" for item in payload["posts"])
+
+
+def test_mcp_normalizes_platform_names_case_insensitively(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {
+        "Authorization": "Bearer test-secret-token-long-enough-0123456789",
+        "Accept": "application/json, text/event-stream",
+    }
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 14, "method": "tools/call",
+        "params": {"name": "create_post", "arguments": {
+            "title": "Normalized platform test",
+            "caption": "A platform normalization test draft.",
+            "platforms": ["facebook", "LINKEDIN"],
+        }},
+    })
+    assert response.status_code == 200
+    payload = json.loads(response.json()["result"]["content"][0]["text"])
+    assert payload["platforms"] == ["Facebook", "LinkedIn"]
+    assert payload["status"] == "draft"
 
 
 def test_authenticated_campaign_import_is_atomic_and_saves_drafts(client):
@@ -306,10 +344,16 @@ def test_media_endpoints_validate_canva_urls_and_link_assets_to_posts(client):
         "asset_type": "image", "title": "Invalid link", "share_url": "https://evil.example/design/123"
     })
     assert invalid.status_code == 422
+    invalid_preview = client.post(f"/api/marketing/posts/{post_id}/media", headers=headers, json={
+        "asset_type": "image", "title": "Invalid preview",
+        "share_url": "https://www.canva.com/design/DAF-example/share",
+        "preview_url": "https://evil.example/image.png",
+    })
+    assert invalid_preview.status_code == 422
     attached = client.post(f"/api/marketing/posts/{post_id}/media", headers=headers, json={
         "asset_type": "image", "title": "Retail stock visual",
         "share_url": "https://www.canva.com/design/DAF-example/share",
-        "preview_url": "https://www.canva.com/design/DAF-example/preview",
+        "preview_url": "https://media.canva.com/v2/document-image/example",
     })
     assert attached.status_code == 201
     assert attached.json()["post_id"] == post_id
@@ -365,3 +409,23 @@ def test_mcp_exposes_media_tools_without_removing_existing_tools(client, monkeyp
     names = {tool["name"] for tool in listed.json()["result"]["tools"]}
     assert {"list_campaigns", "list_posts", "create_post", "update_post", "get_brand_identity"} <= names
     assert {"attach_media_to_post", "list_post_media", "remove_post_media"} <= names
+
+
+def test_vertical_video_media_requires_9_16_metadata(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    post = client.post("/api/marketing/posts", headers=headers, json={
+        "title": "Vertical video test", "caption": "A vertical video media validation test.", "platforms": ["Instagram"]
+    }).json()
+    base = {
+        "asset_type": "video", "title": "Vertical retail video",
+        "share_url": "https://www.canva.com/design/DAF-example/share",
+        "duration_seconds": 15,
+    }
+    invalid = client.post(f"/api/marketing/posts/{post['id']}/media", headers=headers, json=base)
+    assert invalid.status_code == 422
+    valid = client.post(f"/api/marketing/posts/{post['id']}/media", headers=headers, json={
+        **base, "metadata": {"aspect_ratio": "9:16"}
+    })
+    assert valid.status_code == 201
+    assert valid.json()["metadata"]["aspect_ratio"] == "9:16"

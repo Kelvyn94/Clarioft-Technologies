@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.marketing.database import get_db
 from app.marketing.models import MarketingApproval, MarketingAuditEvent, MarketingCampaign, MarketingMediaAsset, MarketingPost, MarketingSession
 from app.marketing.schemas import AuthStatus, CampaignBundleCreate, CampaignCreate, CampaignOut, CaptionGenerateRequest, CaptionGenerateResponse, LoginRequest, MediaAssetCreate, PostCreate, PostOut, PostUpdate
-from app.marketing.media import media_out, validate_canva_url
+from app.marketing.media import media_out, validate_canva_preview_url, validate_canva_url
 
 router = APIRouter(prefix="/api/marketing", tags=["Marketing Studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -244,13 +244,15 @@ def attach_media(post_id: str, payload: MediaAssetCreate, request: Request, db: 
         raise HTTPException(status_code=404, detail="Post not found.")
     try:
         share_url = validate_canva_url(payload.share_url, required=True)
-        preview_url = validate_canva_url(payload.preview_url)
+        preview_url = validate_canva_preview_url(payload.preview_url)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if payload.asset_type == "carousel" and payload.page_count != 3:
         raise HTTPException(status_code=422, detail="Carousel assets must declare exactly three pages for this workflow.")
     if len(str(payload.metadata).encode("utf-8")) > 10000:
         raise HTTPException(status_code=422, detail="Media metadata is too large.")
+    if payload.asset_type == "video" and payload.metadata.get("aspect_ratio") not in {"9:16", "PORTRAIT_9_16"}:
+        raise HTTPException(status_code=422, detail="Video assets must declare a vertical 9:16 aspect_ratio in metadata.")
     asset = MarketingMediaAsset(post_id=post.id, provider=payload.provider, asset_type=payload.asset_type, title=payload.title.strip(), external_asset_id=payload.external_asset_id, share_url=share_url, preview_url=preview_url, page_count=payload.page_count, duration_seconds=payload.duration_seconds, metadata_json=payload.metadata, created_by=actor.admin_email)
     post.revision += 1
     post.status = "draft"

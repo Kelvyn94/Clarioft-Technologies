@@ -5,18 +5,40 @@ from urllib.parse import urlparse
 from app.marketing.models import MarketingMediaAsset
 
 
-def validate_canva_url(value: str | None, *, required: bool = False) -> str | None:
-    if value is None:
+def _validate_https_url(value: str | None, *, required: bool, allowed_hosts: tuple[str, ...], label: str) -> str | None:
+    if value is None or not value.strip():
         if required:
-            raise ValueError("A Canva share URL is required.")
+            raise ValueError(f"A {label} URL is required.")
         return None
-    parsed = urlparse(value.strip())
+    clean = value.strip()
+    parsed = urlparse(clean)
     host = (parsed.hostname or "").lower().rstrip(".")
-    if parsed.scheme != "https" or not host or not (host == "canva.com" or host.endswith(".canva.com")):
-        raise ValueError("Only HTTPS Canva URLs are accepted for shared assets.")
+    if parsed.scheme != "https" or not host or not any(host == item or host.endswith("." + item) for item in allowed_hosts):
+        allowed = ", ".join(allowed_hosts)
+        raise ValueError(f"{label.capitalize()} URL must use HTTPS and a supported host ({allowed}).")
     if parsed.username or parsed.password or parsed.port:
-        raise ValueError("Canva URLs must not contain credentials or custom ports.")
-    return value.strip()
+        raise ValueError(f"{label.capitalize()} URL must not contain credentials or a custom port.")
+    return clean
+
+
+def validate_canva_url(value: str | None, *, required: bool = False) -> str | None:
+    """Validate an editable Canva design/share URL, not an image preview URL."""
+    return _validate_https_url(
+        value,
+        required=required,
+        allowed_hosts=("canva.com",),
+        label="Canva share",
+    )
+
+
+def validate_canva_preview_url(value: str | None) -> str | None:
+    """Accept Canva-hosted image previews only; never treat an edit link as an image."""
+    return _validate_https_url(
+        value,
+        required=False,
+        allowed_hosts=("media.canva.com",),
+        label="Canva preview",
+    )
 
 
 def media_out(asset: MarketingMediaAsset) -> dict:

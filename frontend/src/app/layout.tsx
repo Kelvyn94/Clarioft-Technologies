@@ -9,7 +9,7 @@ const geist = Geist({
 });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim();
-const siteBaseUrl = siteUrl?.replace(/\/+$/, "");
+const siteBaseUrl = (siteUrl || "https://clarioft-technologies.vercel.app").replace(/\/+$/, "");
 
 const organizationJsonLd = siteBaseUrl
   ? {
@@ -24,9 +24,9 @@ const organizationJsonLd = siteBaseUrl
   : null;
 
 export const metadata: Metadata = {
-  ...(siteUrl
+  ...(siteBaseUrl
     ? {
-        metadataBase: new URL(siteUrl),
+        metadataBase: new URL(siteBaseUrl),
       }
     : {}),
   title: {

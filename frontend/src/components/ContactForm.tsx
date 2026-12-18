@@ -39,13 +39,13 @@ export default function ContactForm() {
 
   return (
     <div className="contact-enquiry-card">
-      <span className="eyebrow">LET'S WORK TOGETHER</span>
+      <span className="eyebrow">LET&apos;S WORK TOGETHER</span>
 
-      <h2>Let's bring your idea to life.</h2>
+      <h2>Let&apos;s bring your idea to life.</h2>
 
       <p className="contact-description">
-        Tell us about your business, the challenge you're facing, or
-        the solution you have in mind. We'll be happy to discuss how
+        Tell us about your business, the challenge you&apos;re facing, or
+        the solution you have in mind. We&apos;ll be happy to discuss how
         technology can help.
       </p>
 
@@ -166,7 +166,7 @@ export default function ContactForm() {
 
         {status === "error" && (
           <div className="contact-feedback contact-feedback-error" role="alert">
-            <strong>We couldn't submit your enquiry.</strong>
+            <strong>We couldn&apos;t submit your enquiry.</strong>
             <p>
               Please check your connection and try again. You can also email
               us directly at {BUSINESS_EMAIL}.

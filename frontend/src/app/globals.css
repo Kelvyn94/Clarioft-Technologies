@@ -4370,3 +4370,88 @@ a:focus-visible {
   font-size: 12px;
   font-weight: 500;
 }
+
+
+/* CLARIOFT PHOTO-LED SERVICE AND INDUSTRY CARDS */
+.solutions-service-card,
+.industry-catalogue-card {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding-top: 190px;
+  background: #fff;
+}
+
+.solutions-service-card::before,
+.industry-catalogue-card::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 164px;
+  background-size: cover;
+  background-position: center;
+  background-color: #183044;
+  transition: transform 500ms ease;
+}
+
+.solutions-service-card::after,
+.industry-catalogue-card::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: 164px;
+  background: linear-gradient(0deg, rgb(8 23 37 / 38%), transparent 72%);
+  pointer-events: none;
+}
+
+.solutions-service-card:hover::before,
+.industry-catalogue-card:hover::before {
+  transform: scale(1.035);
+}
+
+.solutions-service-card:nth-child(1)::before {
+  background-image: url("https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=1100&q=78");
+}
+.solutions-service-card:nth-child(2)::before {
+  background-image: url("https://images.unsplash.com/photo-1552664730-d307ca884978?auto=format&fit=crop&w=1100&q=78");
+}
+.solutions-service-card:nth-child(3)::before {
+  background-image: url("https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1100&q=78");
+}
+.solutions-service-card:nth-child(4)::before {
+  background-image: url("https://images.unsplash.com/photo-1497366811353-6870744d04b2?auto=format&fit=crop&w=1100&q=78");
+}
+.solutions-service-card:nth-child(5)::before {
+  background-image: url("https://images.unsplash.com/photo-1516321318423-f06f85e504b3?auto=format&fit=crop&w=1100&q=78");
+}
+.solutions-service-card:nth-child(6)::before {
+  background-image: url("https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1100&q=78");
+}
+
+.industry-catalogue-card:nth-child(1)::before {
+  background-image: url("https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1100&q=78");
+}
+.industry-catalogue-card:nth-child(2)::before {
+  background-image: url("https://images.unsplash.com/photo-1576091160399-112ba8d25d1d?auto=format&fit=crop&w=1100&q=78");
+}
+.industry-catalogue-card:nth-child(3)::before {
+  background-image: url("https://images.unsplash.com/photo-1556742049-0cfed4f6a45d?auto=format&fit=crop&w=1100&q=78");
+}
+.industry-catalogue-card:nth-child(4)::before {
+  background-image: url("https://images.unsplash.com/photo-1556761175-b413da4baf72?auto=format&fit=crop&w=1100&q=78");
+}
+
+@media (max-width: 700px) {
+  .solutions-service-card,
+  .industry-catalogue-card {
+    padding-top: 178px;
+  }
+  .solutions-service-card::before,
+  .solutions-service-card::after,
+  .industry-catalogue-card::before,
+  .industry-catalogue-card::after {
+    height: 150px;
+  }
+}

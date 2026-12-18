@@ -284,23 +284,46 @@ export default function MarketingStudioPage() {
 
   if (!user?.authenticated) {
     return (
-      <div className="shell">
-        <main className="main">
-          <div className="content">
-            <section className="welcome">
-              <div><span className="eyebrow">CLARIOFT TECHNOLOGIES</span><h1>Welcome to <em>Marketing Studio.</em></h1><p>Your private workspace for campaigns, content and approvals.</p></div>
-            </section>
-            <form className="editorPanel" onSubmit={signIn} style={{ maxWidth: 520, margin: "36px auto" }}>
-              <div className="panelHeading"><div><span className="eyebrow">SECURE ADMIN ACCESS</span><h2>Sign in</h2></div><span className="secureDot" /></div>
-              {error && <div className="notice" role="alert">{error}</div>}
-              <label className="fieldLabel">ADMINISTRATOR EMAIL<input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="you@clarioft.com" /></label>
-              <label className="fieldLabel">PASSWORD<input type="password" autoComplete="current-password" required minLength={14} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Your administrator password" /></label>
-              <button className="primaryButton" type="submit" disabled={busy}>{busy ? "Signing in…" : "Sign in securely"}</button>
-              <p className="previewFootnote">This area is private. Do not share your login details. Social publishing is disabled.</p>
-            </form>
+      <main className="loginShell">
+        <section className="loginStory" aria-label="Clarioft Marketing Studio">
+          <div className="loginBrand">
+            <span className="loginBrandMark">C</span>
+            <span><strong>CLARIOFT</strong><small>TECHNOLOGIES</small></span>
           </div>
-        </main>
-      </div>
+          <div className="loginStoryContent">
+            <span className="loginKicker"><i /> PRIVATE BRAND WORKSPACE</span>
+            <h1>Make every<br /><em>message matter.</em></h1>
+            <p>One considered space to plan campaigns, shape content and keep every publication under your control.</p>
+            <div className="loginFeatureList">
+              <div><span>01</span><p><strong>Plan with purpose</strong><small>Organise campaigns and content in one place.</small></p></div>
+              <div><span>02</span><p><strong>Review with confidence</strong><small>Keep approval and publishing decisions in your hands.</small></p></div>
+              <div><span>03</span><p><strong>Stay in control</strong><small>Your workspace and connected accounts remain protected.</small></p></div>
+            </div>
+          </div>
+          <div className="loginStoryFooter"><span>SIMPLIFYING BUSINESS THROUGH TECHNOLOGY</span><span>© CLARIOFT TECHNOLOGIES</span></div>
+          <div className="loginOrb loginOrbOne" /><div className="loginOrb loginOrbTwo" />
+        </section>
+        <section className="loginMain">
+          <div className="loginTopline"><span>MARKETING STUDIO</span><span><i /> SECURE ACCESS</span></div>
+          <form className="loginCard" onSubmit={signIn}>
+            <div className="loginCardIcon"><span>↗</span></div>
+            <span className="eyebrow">WELCOME BACK</span>
+            <h2>Sign in to your workspace</h2>
+            <p className="loginIntro">Enter your administrator credentials to continue.</p>
+            {error && <div className="loginError" role="alert">{error}</div>}
+            <label className="loginField">Email address
+              <input type="email" autoComplete="username" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="name@company.com" />
+            </label>
+            <label className="loginField">Password
+              <input type="password" autoComplete="current-password" required minLength={14} value={password} onChange={(event) => setPassword(event.target.value)} placeholder="Enter your password" />
+            </label>
+            <button className="loginSubmit" type="submit" disabled={busy}>{busy ? "Signing you in…" : "Continue to workspace"}<span>→</span></button>
+            <div className="loginSecurity"><span className="secureDot" /><span>Your session is protected. Never share your sign-in details.</span></div>
+            <p className="loginDisabledNote">Social publishing is currently disabled until account connections are configured.</p>
+          </form>
+          <div className="loginBottomNote">A focused workspace for thoughtful, consistent communication.</div>
+        </section>
+      </main>
     );
   }
 

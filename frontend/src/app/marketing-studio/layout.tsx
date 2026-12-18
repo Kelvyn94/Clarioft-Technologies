@@ -2,8 +2,8 @@ import "./studio.css";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = {
-  title: "Marketing Studio Preview",
-  description: "Private development preview for the Clarioft Marketing Studio.",
+  title: "Marketing Studio | Clarioft Technologies",
+  description: "Private marketing workspace for Clarioft Technologies.",
   robots: {
     index: false,
     follow: false,

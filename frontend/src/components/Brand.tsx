@@ -1,4 +1,4 @@
-﻿import Image from "next/image";
+import Image from "next/image";
 import Link from "next/link";
 
 type BrandProps = {
@@ -20,14 +20,14 @@ export default function Brand({
     >
       <Image
         src="/brand/clarioft-mark.svg"
-        alt=""
+        alt="Clarioft Technologies symbol"
         width={35}
         height={35}
         priority
         className="brand-image"
       />
       <span className="brand-copy">
-        <strong>clarioft</strong>
+        <strong>CLARIOFT</strong>
         <small>TECHNOLOGIES</small>
       </span>
     </Link>

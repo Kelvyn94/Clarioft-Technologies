@@ -434,9 +434,20 @@ async def import_analytics_csv(request: Request, db: DB):
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type not in {"text/csv", "application/csv", "application/vnd.ms-excel"}:
         raise HTTPException(status_code=415, detail="Upload a CSV file using Content-Type: text/csv.")
-    raw = await request.body()
-    if not raw or len(raw) > 5 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="CSV must be non-empty and no larger than 5 MB.")
+    max_bytes = 5 * 1024 * 1024
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > max_bytes:
+        raise HTTPException(status_code=413, detail="CSV must be no larger than 5 MB.")
+    chunks = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > max_bytes:
+            raise HTTPException(status_code=413, detail="CSV must be no larger than 5 MB.")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    if not raw:
+        raise HTTPException(status_code=413, detail="CSV must be non-empty.")
     checksum = hashlib.sha256(raw).hexdigest()
     from app.marketing.models import MarketingMetricImport, MarketingPostMetric
     duplicate = db.scalar(select(MarketingMetricImport).where(MarketingMetricImport.file_checksum == checksum))
@@ -470,6 +481,8 @@ async def import_analytics_csv(request: Request, db: DB):
     accepted = 0
     for line_number, row in enumerate(rows, start=2):
         try:
+            if None in row:
+                raise ValueError("unexpected extra CSV values")
             post_id = (row.get("post_id") or "").strip()
             platform = (row.get("platform") or "").strip()
             metric_name = (row.get("metric_name") or "").strip()

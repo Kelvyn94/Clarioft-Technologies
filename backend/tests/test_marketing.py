@@ -557,7 +557,8 @@ def test_analytics_status_is_authenticated_and_explicitly_not_connected(client):
     assert response.status_code == 200
     payload = response.json()
     assert payload["enabled"] is False
-    assert payload["storage_ready"] is False
+    assert payload["storage_ready"] is True
+    assert payload["missing_storage_objects"] == []
     assert payload["source_connections"] == []
     assert "qualified_enquiries" in payload["supported_metrics"]
     assert "post_id" in payload["required_dimensions"]

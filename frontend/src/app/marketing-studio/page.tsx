@@ -35,7 +35,8 @@ type StudioPost = {
 type AuthUser = { authenticated: boolean; email?: string | null };
 type CampaignTemplate = { id: string; name: string; sector: string; target_audience: string; objective: string; problem_angles: string[]; formats: string[]; platforms: Platform[] };
 type CampaignSummary = { id: string; name: string; sector: string | null; target_audience: string | null; description: string | null; status: string };
-type AnalyticsReadiness = { enabled: boolean; storage_ready: boolean; source_connections: string[]; message: string; supported_metrics: string[]; required_dimensions: string[] };
+type AnalyticsReadiness = { enabled: boolean; storage_ready: boolean; missing_storage_objects?: string[]; source_connections: string[]; message: string; supported_metrics: string[]; required_dimensions: string[] };
+type AnalyticsSummaryRow = { platform: Platform; metric: string; reporting_date: string; total: number };
 
 const platforms: Platform[] = ["Facebook", "Instagram", "LinkedIn", "TikTok"];
 
@@ -95,6 +96,10 @@ export default function MarketingStudioPage() {
   const [sectorFilter, setSectorFilter] = useState("all");
   const [previewPlatform, setPreviewPlatform] = useState<Platform>("Facebook");
   const [analyticsReadiness, setAnalyticsReadiness] = useState<AnalyticsReadiness | null>(null);
+  const [analyticsSummary, setAnalyticsSummary] = useState<AnalyticsSummaryRow[]>([]);
+  const [analyticsFile, setAnalyticsFile] = useState<File | null>(null);
+  const [analyticsImportBusy, setAnalyticsImportBusy] = useState(false);
+  const [analyticsImportMessage, setAnalyticsImportMessage] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [selectedPost, setSelectedPost] = useState<StudioPost | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -405,6 +410,33 @@ export default function MarketingStudioPage() {
     finally { setBusy(false); }
   }
 
+  async function importAnalyticsCsv() {
+    if (!analyticsFile || !analyticsReadiness?.storage_ready) return;
+    setAnalyticsImportBusy(true);
+    setAnalyticsImportMessage("");
+    setError("");
+    try {
+      const response = await fetch("/api/marketing/analytics/import", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "text/csv", "X-CSRF-Token": csrfToken() },
+        body: analyticsFile,
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const detail = result.detail;
+        throw new Error(typeof detail === "string" ? detail : (detail?.message || ("CSV import failed (" + response.status + ").")));
+      }
+      setAnalyticsImportMessage("Import complete: " + result.accepted_rows + " accepted, " + result.rejected_rows + " rejected. Duplicate files are blocked.");
+      setAnalyticsSummary(await api<AnalyticsSummaryRow[]>("/analytics/summary"));
+      setAnalyticsFile(null);
+    } catch (err) {
+      setAnalyticsImportMessage(err instanceof Error ? err.message : "Could not import this CSV.");
+    } finally {
+      setAnalyticsImportBusy(false);
+    }
+  }
+
   async function signOut() {
     setBusy(true);
     setError("");
@@ -619,13 +651,25 @@ export default function MarketingStudioPage() {
           <section className="libraryPanel analyticsPanel" id="analytics">
             <div className="panelHeading"><div><span className="eyebrow">CAMPAIGN INTELLIGENCE</span><h2>Performance & learning</h2><p>Measure meaningful outcomes across channels and improve the next campaign using verified results.</p></div><span className="draftBadge">{analyticsReadiness?.enabled ? "CONNECTED" : "NOT CONNECTED"}</span></div>
             <div className="analyticsStatus"><div><span className="analyticsStatusDot" /><div><strong>{analyticsReadiness?.message ?? "Checking analytics readiness…"}</strong><small>{analyticsReadiness?.storage_ready ? "Analytics storage configured." : "No analytics records are stored. No figures are estimated or fabricated."}</small></div></div></div>
-            <div className="analyticsGrid">
-              <article><small>REACH & VISIBILITY</small><strong>—</strong><span>Reach · impressions · views</span></article>
-              <article><small>ENGAGEMENT</small><strong>—</strong><span>Likes · comments · shares · saves</span></article>
-              <article><small>TRAFFIC & INTENT</small><strong>—</strong><span>Clicks · profile visits · direct messages</span></article>
-              <article><small>BUSINESS OUTCOMES</small><strong>—</strong><span>Qualified enquiries · demos · conversions</span></article>
+            <div className="analyticsImportPanel">
+              <div><strong>Import verified platform metrics</strong><small>Download the report from Meta Business Suite, LinkedIn Page Analytics or TikTok Studio, then map its aggregate figures into the Clarioft CSV template. Raw provider exports may use different column names.</small></div>
+              <div className="analyticsImportControls">
+                <a className="analyticsTemplateLink" href="data:text/csv;charset=utf-8,post_id%2Cplatform%2Cmetric_name%2Cmetric_value%2Creporting_date%0A" download="clarioft-analytics-template.csv">Download CSV template</a>
+                <input key={analyticsFile?.name ?? "analytics-empty"} type="file" accept=".csv,text/csv" aria-label="Choose analytics CSV file" onChange={(event) => setAnalyticsFile(event.target.files?.[0] ?? null)} />
+                <button className="secondaryButton" type="button" onClick={importAnalyticsCsv} disabled={!analyticsFile || !analyticsReadiness?.storage_ready || analyticsImportBusy}>{analyticsImportBusy ? "Importing…" : "Import metrics"}</button>
+              </div>
+              <details className="analyticsPostReferences">
+                <summary>View saved post IDs for your CSV</summary>
+                <div>{posts.map((post) => <p key={post.id}><strong>{post.title}</strong><code>{post.id}</code><small>{post.platforms.join(", ")}</small></p>)}</div>
+              </details>
+              {analyticsFile && <small className="analyticsSelectedFile">Selected: {analyticsFile.name} · {(analyticsFile.size / 1024).toFixed(1)} KB</small>}
+              {analyticsImportMessage && <p className="analyticsImportMessage" role="status">{analyticsImportMessage}</p>}
             </div>
-            <div className="analyticsFooter"><div><strong>Ingestion dimensions prepared</strong><small>Platform · account · campaign · post · reporting date · currency</small></div><span>Manual reporting / provider API integration pending</span></div>
+            <div className="analyticsTableWrap">
+              <div className="analyticsTableHeading"><strong>Imported performance data</strong><span>{analyticsSummary.length} reported metric groups</span></div>
+              {analyticsSummary.length ? <table className="analyticsTable"><thead><tr><th>Reporting date</th><th>Platform</th><th>Metric</th><th>Total</th></tr></thead><tbody>{analyticsSummary.slice(0, 30).map((row, index) => <tr key={row.reporting_date + "-" + row.platform + "-" + row.metric + "-" + index}><td>{row.reporting_date}</td><td>{row.platform}</td><td>{row.metric.replaceAll("_", " ")}</td><td>{row.total.toLocaleString()}</td></tr>)}</tbody></table> : <p className="analyticsEmpty">No imported metrics yet. Import an official platform export to populate this report. Empty data is shown as empty—not as zero performance.</p>}
+            </div>
+            <div className="analyticsFooter"><div><strong>Available sources</strong><small>Meta Business Suite · LinkedIn Page Analytics · TikTok Studio exports</small></div><span>Manual CSV ingestion active · Direct provider APIs pending</span></div>
             <p className="previewFootnote">Next learning loop: compare platform-specific content against reach, engagement and qualified enquiries. Treat small samples cautiously and record unavailable metrics separately from zero.</p>
           </section>
 

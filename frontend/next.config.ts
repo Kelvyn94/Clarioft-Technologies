@@ -4,6 +4,16 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
 
+  async rewrites() {
+    const apiBase = process.env.MARKETING_API_PROXY_TARGET || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+    return [
+      {
+        source: "/api/marketing/:path*",
+        destination: `${apiBase}/api/marketing/:path*`,
+      },
+    ];
+  },
+
   turbopack: {
     rules: {
       "*.css": {

@@ -1,0 +1,220 @@
+import hashlib
+import hmac
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.marketing.database import get_db
+from app.marketing.models import MarketingApproval, MarketingAuditEvent, MarketingCampaign, MarketingPost, MarketingSession
+from app.marketing.schemas import AuthStatus, CampaignCreate, CampaignOut, LoginRequest, PostCreate, PostOut, PostUpdate
+
+router = APIRouter(prefix="/api/marketing", tags=["Marketing Studio"])
+DB = Annotated[Session, Depends(get_db)]
+SESSION_COOKIE = "clarioft_marketing_session"
+CSRF_COOKIE = "clarioft_marketing_csrf"
+SESSION_HOURS = 12
+PBKDF2_ITERATIONS = 600_000
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _hash(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def hash_password(password: str, salt: str | None = None) -> str:
+    salt_value = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_value.encode("utf-8"), PBKDF2_ITERATIONS).hex()
+    return f"pbkdf2_sha256\u0024{PBKDF2_ITERATIONS}\u0024{salt_value}\u0024{digest}"
+
+
+def verify_password(password: str, encoded: str) -> bool:
+    try:
+        algorithm, iterations, salt, expected = encoded.split("\u0024", 3)
+        if algorithm != "pbkdf2_sha256":
+            return False
+        digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), int(iterations)).hex()
+        return hmac.compare_digest(digest, expected)
+    except (ValueError, TypeError):
+        return False
+
+
+def _audit(db: Session, actor: str, action: str, kind: str, resource_id: str | None, details: dict | None = None) -> None:
+    db.add(MarketingAuditEvent(actor_email=actor, action=action, resource_type=kind, resource_id=resource_id, details=details or {}))
+
+
+def _session(request: Request, db: Session) -> MarketingSession:
+    token = request.cookies.get(SESSION_COOKIE)
+    if not token:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    record = db.scalar(select(MarketingSession).where(MarketingSession.token_hash == _hash(token)))
+    expires_at = record.expires_at if record else None
+    if expires_at is not None and expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if not record or expires_at <= _now():
+        if record:
+            db.delete(record)
+            db.commit()
+        raise HTTPException(status_code=401, detail="Session expired. Sign in again.")
+    return record
+
+
+def _require_csrf(request: Request, record: MarketingSession) -> None:
+    cookie_value = request.cookies.get(CSRF_COOKIE, "")
+    header_value = request.headers.get("X-CSRF-Token", "")
+    if not cookie_value or not header_value or not hmac.compare_digest(cookie_value, header_value) or not hmac.compare_digest(_hash(cookie_value), record.csrf_hash):
+        raise HTTPException(status_code=403, detail="CSRF validation failed.")
+
+
+def _post_out(post: MarketingPost) -> PostOut:
+    return PostOut(id=post.id, campaign_id=post.campaign_id, campaign_name=post.campaign.name if post.campaign else None, title=post.title, caption=post.caption, platforms=post.platforms, status=post.status, revision=post.revision, approved_revision=post.approved_revision, created_at=post.created_at, updated_at=post.updated_at)
+
+
+@router.post("/auth/login", response_model=AuthStatus)
+def login(payload: LoginRequest, response: Response, db: DB):
+    admin_email = os.getenv("MARKETING_ADMIN_EMAIL", "").strip().lower()
+    password_hash = os.getenv("MARKETING_ADMIN_PASSWORD_HASH", "").strip()
+    if not admin_email or not password_hash:
+        raise HTTPException(status_code=503, detail="Marketing administrator is not configured.")
+    if payload.email.strip().lower() != admin_email or not verify_password(payload.password, password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    raw_token = secrets.token_urlsafe(48)
+    csrf_token = secrets.token_urlsafe(32)
+    record = MarketingSession(token_hash=_hash(raw_token), csrf_hash=_hash(csrf_token), admin_email=admin_email, expires_at=_now() + timedelta(hours=SESSION_HOURS))
+    db.add(record)
+    db.flush()
+    _audit(db, admin_email, "login", "session", record.id)
+    db.commit()
+    secure = os.getenv("MARKETING_COOKIE_SECURE", "false").lower() == "true"
+    response.set_cookie(SESSION_COOKIE, raw_token, max_age=SESSION_HOURS * 3600, httponly=True, secure=secure, samesite="strict", path="/")
+    response.set_cookie(CSRF_COOKIE, csrf_token, max_age=SESSION_HOURS * 3600, httponly=False, secure=secure, samesite="strict", path="/")
+    return AuthStatus(authenticated=True, email=admin_email)
+
+
+@router.get("/auth/me", response_model=AuthStatus)
+def auth_me(request: Request, db: DB):
+    record = _session(request, db)
+    return AuthStatus(authenticated=True, email=record.admin_email)
+
+
+@router.post("/auth/logout", response_model=AuthStatus)
+def logout(request: Request, response: Response, db: DB):
+    record = _session(request, db)
+    _require_csrf(request, record)
+    _audit(db, record.admin_email, "logout", "session", record.id)
+    db.delete(record)
+    db.commit()
+    response.delete_cookie(SESSION_COOKIE, path="/", httponly=True, samesite="strict")
+    response.delete_cookie(CSRF_COOKIE, path="/", httponly=False, samesite="strict")
+    return AuthStatus(authenticated=False)
+
+
+@router.get("/campaigns", response_model=list[CampaignOut])
+def list_campaigns(request: Request, db: DB):
+    _session(request, db)
+    return list(db.scalars(select(MarketingCampaign).order_by(MarketingCampaign.updated_at.desc())))
+
+
+@router.post("/campaigns", response_model=CampaignOut, status_code=status.HTTP_201_CREATED)
+def create_campaign(payload: CampaignCreate, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    campaign = MarketingCampaign(name=payload.name.strip(), description=payload.description)
+    db.add(campaign)
+    db.flush()
+    _audit(db, actor.admin_email, "campaign.created", "campaign", campaign.id)
+    db.commit()
+    db.refresh(campaign)
+    return campaign
+
+
+@router.get("/posts", response_model=list[PostOut])
+def list_posts(request: Request, db: DB):
+    _session(request, db)
+    posts = db.scalars(select(MarketingPost).order_by(MarketingPost.updated_at.desc())).all()
+    return [_post_out(post) for post in posts]
+
+
+@router.post("/posts", response_model=PostOut, status_code=status.HTTP_201_CREATED)
+def create_post(payload: PostCreate, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    if payload.campaign_id and not db.get(MarketingCampaign, payload.campaign_id):
+        raise HTTPException(status_code=404, detail="Campaign not found.")
+    post = MarketingPost(title=payload.title.strip(), caption=payload.caption, platforms=payload.platforms, campaign_id=payload.campaign_id)
+    db.add(post)
+    db.flush()
+    _audit(db, actor.admin_email, "post.created", "post", post.id, {"revision": post.revision})
+    db.commit()
+    db.refresh(post)
+    return _post_out(post)
+
+
+@router.get("/posts/{post_id}", response_model=PostOut)
+def get_post(post_id: str, request: Request, db: DB):
+    _session(request, db)
+    post = db.get(MarketingPost, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found.")
+    return _post_out(post)
+
+
+@router.patch("/posts/{post_id}", response_model=PostOut)
+def update_post(post_id: str, payload: PostUpdate, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    post = db.get(MarketingPost, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found.")
+    changes = payload.model_dump(exclude_unset=True)
+    if "campaign_id" in changes and changes["campaign_id"] and not db.get(MarketingCampaign, changes["campaign_id"]):
+        raise HTTPException(status_code=404, detail="Campaign not found.")
+    for key, value in changes.items():
+        if key == "title" and value is not None:
+            value = value.strip()
+        setattr(post, key, value)
+    if changes:
+        post.revision += 1
+        post.status = "draft"
+        post.approved_revision = None
+        _audit(db, actor.admin_email, "post.updated", "post", post.id, {"revision": post.revision, "changed_fields": sorted(changes)})
+    db.commit()
+    db.refresh(post)
+    return _post_out(post)
+
+
+@router.post("/posts/{post_id}/approve", response_model=PostOut)
+def approve_post(post_id: str, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    post = db.get(MarketingPost, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found.")
+    if not post.title.strip() or not post.caption.strip() or not post.platforms:
+        raise HTTPException(status_code=422, detail="Add a title, caption and at least one platform before approval.")
+    post.status = "approved"
+    post.approved_revision = post.revision
+    db.add(MarketingApproval(post_id=post.id, revision=post.revision, approved_by=actor.admin_email))
+    _audit(db, actor.admin_email, "post.approved", "post", post.id, {"revision": post.revision})
+    db.commit()
+    db.refresh(post)
+    return _post_out(post)
+
+
+@router.get("/connections")
+def list_connections(request: Request, db: DB):
+    _session(request, db)
+    return {"enabled": False, "connections": [], "message": "Official platform OAuth integrations are not enabled yet."}
+
+
+@router.post("/posts/{post_id}/publish")
+def publish_post_disabled(post_id: str, request: Request, db: DB):
+    _session(request, db)
+    raise HTTPException(status_code=501, detail="Publishing is disabled until official platform OAuth, permissions and publishing adapters are implemented.")

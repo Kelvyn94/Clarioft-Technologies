@@ -2,8 +2,8 @@ fastapi[standard]
 pydantic-settings
 sqlalchemy
 psycopg[binary]
+alembic>=1.14,<2
 email-validator
 pytest
 httpx
-
 python-dotenv

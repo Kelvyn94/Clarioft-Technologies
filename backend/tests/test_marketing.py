@@ -1,0 +1,145 @@
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.orm import sessionmaker
+
+from app.main import app
+from app.marketing.database import Base, get_db
+from app.marketing import models
+from app.marketing.router import hash_password
+
+
+@pytest.fixture()
+def client(monkeypatch):
+    engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    TestingSession = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    Base.metadata.create_all(engine)
+
+    def override_get_db():
+        db = TestingSession()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setenv("MARKETING_ADMIN_EMAIL", "admin@clarioft.test")
+    monkeypatch.setenv("MARKETING_ADMIN_PASSWORD_HASH", hash_password("correct horse battery staple"))
+    monkeypatch.setenv("MARKETING_COOKIE_SECURE", "false")
+
+    with TestClient(app) as test_client:
+        yield test_client
+
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(engine)
+    engine.dispose()
+
+
+def login(client):
+    response = client.post(
+        "/api/marketing/auth/login",
+        json={"email": "admin@clarioft.test", "password": "correct horse battery staple"},
+    )
+    assert response.status_code == 200
+    return client.cookies.get("clarioft_marketing_csrf")
+
+
+def test_marketing_routes_require_authentication(client):
+    assert client.get("/api/marketing/posts").status_code == 401
+    assert client.get("/api/marketing/connections").status_code == 401
+
+
+def test_login_rejects_wrong_password(client):
+    response = client.post(
+        "/api/marketing/auth/login",
+        json={"email": "admin@clarioft.test", "password": "incorrect password long enough"},
+    )
+    assert response.status_code == 401
+
+
+def test_post_requires_csrf_and_can_be_saved(client):
+    csrf = login(client)
+    payload = {
+        "title": "Clarioft launch",
+        "caption": "Introducing practical business technology for Kenyan businesses.",
+        "platforms": ["Facebook", "LinkedIn"],
+    }
+    assert client.post("/api/marketing/posts", json=payload).status_code == 403
+    response = client.post(
+        "/api/marketing/posts",
+        json=payload,
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert data["status"] == "draft"
+    assert data["revision"] == 1
+    assert data["approved_revision"] is None
+    assert client.get("/api/marketing/posts").json()[0]["id"] == data["id"]
+
+
+def test_approval_is_invalidated_when_post_is_edited(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    created = client.post(
+        "/api/marketing/posts",
+        json={
+            "title": "Clarioft launch",
+            "caption": "Introducing practical business technology for Kenyan businesses.",
+            "platforms": ["Facebook"],
+        },
+        headers=headers,
+    )
+    post_id = created.json()["id"]
+    approved = client.post(f"/api/marketing/posts/{post_id}/approve", headers=headers)
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+    assert approved.json()["approved_revision"] == 1
+
+    edited = client.patch(
+        f"/api/marketing/posts/{post_id}",
+        json={"caption": "Updated campaign caption with a changed message."},
+        headers=headers,
+    )
+    assert edited.status_code == 200
+    assert edited.json()["status"] == "draft"
+    assert edited.json()["revision"] == 2
+    assert edited.json()["approved_revision"] is None
+
+
+def test_publish_endpoint_is_explicitly_disabled(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    created = client.post(
+        "/api/marketing/posts",
+        json={
+            "title": "Clarioft launch",
+            "caption": "Introducing practical business technology for Kenyan businesses.",
+            "platforms": ["Facebook"],
+        },
+        headers=headers,
+    )
+    response = client.post(
+        f"/api/marketing/posts/{created.json()['id']}/publish",
+        headers=headers,
+    )
+    assert response.status_code == 501
+
+
+def test_duplicate_platforms_are_rejected(client):
+    csrf = login(client)
+    response = client.post(
+        "/api/marketing/posts",
+        json={
+            "title": "Duplicate platform",
+            "caption": "A caption with a sufficient number of characters.",
+            "platforms": ["Facebook", "Facebook"],
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 422

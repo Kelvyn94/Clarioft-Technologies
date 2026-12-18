@@ -18,5 +18,9 @@ __pycache__/
 coverage/
 *.log
 
+# Local Marketing Studio development database
+backend/marketing_studio_local.db
+backend/marketing_studio_local.db-*
+
 .DS_Store
 Thumbs.db

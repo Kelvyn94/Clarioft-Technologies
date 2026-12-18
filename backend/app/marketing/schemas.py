@@ -1,0 +1,73 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+Platform = Literal["Facebook", "Instagram", "LinkedIn", "TikTok"]
+
+
+class CampaignCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+
+
+class CampaignOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    description: str | None
+    status: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class PostCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    caption: str = Field(default="", max_length=10000)
+    platforms: list[Platform] = Field(default_factory=list, max_length=4)
+    campaign_id: str | None = None
+
+    @field_validator("platforms")
+    @classmethod
+    def unique_platforms(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError("Each platform may only be selected once.")
+        return value
+
+
+class PostUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=160)
+    caption: str | None = Field(default=None, max_length=10000)
+    platforms: list[Platform] | None = Field(default=None, max_length=4)
+    campaign_id: str | None = None
+
+    @field_validator("platforms")
+    @classmethod
+    def unique_platforms(cls, value):
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("Each platform may only be selected once.")
+        return value
+
+
+class PostOut(BaseModel):
+    id: str
+    campaign_id: str | None
+    campaign_name: str | None
+    title: str
+    caption: str
+    platforms: list[str]
+    status: str
+    revision: int
+    approved_revision: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=14, max_length=256)
+
+
+class AuthStatus(BaseModel):
+    authenticated: bool
+    email: str | None = None

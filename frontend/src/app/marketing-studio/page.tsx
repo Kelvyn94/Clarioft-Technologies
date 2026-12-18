@@ -103,6 +103,7 @@ export default function MarketingStudioPage() {
   const [analyticsImportBusy, setAnalyticsImportBusy] = useState(false);
   const [analyticsImportMessage, setAnalyticsImportMessage] = useState("");
   const [claudeBriefCopied, setClaudeBriefCopied] = useState(false);
+  const [sharingPlatform, setSharingPlatform] = useState<Platform | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [socialConnections, setSocialConnections] = useState<SocialConnections | null>(null);
   const [selectedId, setSelectedId] = useState("");
@@ -419,6 +420,33 @@ export default function MarketingStudioPage() {
     finally { setBusy(false); }
   }
 
+  async function copyCaptionAndOpen(platform: Platform) {
+    if (!selectedPost || selectedPost.status !== "approved") {
+      setError("Approve and save this post before sharing it to a social platform.");
+      return;
+    }
+    const destinations: Record<Platform, string> = {
+      Facebook: "https://www.facebook.com/",
+      Instagram: "https://www.instagram.com/",
+      LinkedIn: "https://www.linkedin.com/feed/",
+      TikTok: "https://www.tiktok.com/upload",
+    };
+    setSharingPlatform(platform);
+    setError("");
+    const shareWindow = window.open(destinations[platform], "_blank", "noopener,noreferrer");
+    try {
+      await navigator.clipboard.writeText(selectedPost.caption);
+      setNotice(
+        platform + " opened in a new tab. Your approved caption is copied—paste it into the post composer, attach the creative from Canva, review it, and publish inside " + platform + "."
+      );
+    } catch {
+      setError("Could not copy the caption automatically. Copy it from the editor, then paste it into " + platform + ".");
+      if (!shareWindow) setNotice(platform + " opened. Copy the caption from the editor before posting.");
+    } finally {
+      setSharingPlatform(null);
+    }
+  }
+
   async function copyClaudeBrief() {
     const campaign = selectedPost?.campaign || selectedPost?.title || "New Clarioft campaign";
     const relatedPosts = selectedPost?.campaignId ? posts.filter((post) => post.campaignId === selectedPost.campaignId) : selectedPost ? [selectedPost] : [];
@@ -683,6 +711,15 @@ export default function MarketingStudioPage() {
                   <div className="mediaAttachForm"><strong>Attach a Canva asset</strong><label>Asset type<select value={mediaType} onChange={(event) => setMediaType(event.target.value as MediaAsset["asset_type"])}><option value="image">Single image</option><option value="canva_design">Editable design</option><option value="carousel">3-slide carousel</option><option value="video">Short vertical video</option></select></label><label>Asset title<input value={mediaTitle} onChange={(event) => setMediaTitle(event.target.value)} placeholder="e.g. Retail stock control visual" /></label><label>Canva share URL (optional for standalone assets)<input type="url" value={mediaShareUrl} onChange={(event) => setMediaShareUrl(event.target.value)} placeholder="https://www.canva.com/design/..." /></label><label>Canva asset ID (for standalone media)<input value={mediaExternalAssetId} onChange={(event) => setMediaExternalAssetId(event.target.value)} placeholder="e.g. VAHeElI1KmE" /></label><label>Preview image URL (optional)<input type="url" value={mediaPreviewUrl} onChange={(event) => setMediaPreviewUrl(event.target.value)} placeholder="Canva-hosted preview URL" /></label>{mediaType === "carousel" && <label>Slide count<input type="number" min="3" max="3" value={mediaPageCount} onChange={(event) => setMediaPageCount(event.target.value)} /></label>}{mediaType === "video" && <><label>Duration in seconds<input type="number" min="1" max="3600" value={mediaDuration} onChange={(event) => setMediaDuration(event.target.value)} /></label><label>Actual video width<input type="number" min="1" value={mediaWidth} onChange={(event) => setMediaWidth(event.target.value)} placeholder="e.g. 768" /></label><label>Actual video height<input type="number" min="1" value={mediaHeight} onChange={(event) => setMediaHeight(event.target.value)} placeholder="e.g. 1344" /></label></>}<button className="secondaryButton" type="button" onClick={attachMedia} disabled={busy || !mediaTitle.trim() || (!mediaShareUrl.trim() && !mediaExternalAssetId.trim()) || (mediaType === "video" && (!mediaWidth || !mediaHeight || !mediaDuration)) || selectedPost.id.startsWith("new-")}>＋ Attach media</button></div>
                 </section>
                 <div className="approvalRow"><div><strong>Review before publishing</strong><small>Approval records your review only. It does not publish the post.</small></div><div className="approvalActions"><button className="rejectButton" onClick={rejectSelected} disabled={busy || selectedPost.id.startsWith("new-")}>Reject</button><button className="approveButton" onClick={approveSelected} disabled={busy || selectedPost.id.startsWith("new-")}>✓ Approve content</button></div></div>
+                <section className="shareToApps" aria-label="Share approved content to social apps">
+                  <div className="mediaHeading"><div><span className="eyebrow">MANUAL PUBLISHING</span><h3>Share to a social app</h3></div><span>{selectedPost.status === "approved" ? "Ready for your review" : "Approval required"}</span></div>
+                  <p>Choose a channel to open its app or website. Clarioft copies the approved caption first; paste it into the composer, attach your creative, then publish there yourself.</p>
+                  <div className="shareAppButtons">
+                    {selectedPost.platforms.map((platform) => <button className="secondaryButton shareAppButton" type="button" key={platform} onClick={() => copyCaptionAndOpen(platform)} disabled={sharingPlatform !== null || selectedPost.status !== "approved" || !selectedPost.caption.trim()}><span className="shareAppIcon">{platformInitial(platform)}</span>{sharingPlatform === platform ? "Opening…" : "Copy & open " + platform}<span>↗</span></button>)}
+                  </div>
+                  {selectedPost.status !== "approved" && <small className="shareApprovalHint">Save your changes and approve the current revision to enable sharing.</small>}
+                  <small className="shareApprovalHint">Text is copied automatically. Images and videos are not transferred by this web handoff; attach the exported media in the destination app. No post is published by this button.</small>
+                </section>
               </> : <div className="emptyState"><h3>Your content library is ready.</h3><p>Create your first draft to start planning a campaign.</p><button className="primaryButton" onClick={createDraft}>＋ Create your first post</button></div>}
             </div>
 
@@ -705,7 +742,7 @@ export default function MarketingStudioPage() {
           <section className="libraryPanel socialConnectionsPanel" id="social-connections">
             <div className="panelHeading"><div><span className="eyebrow">OFFICIAL PLATFORM AUTHORISATION</span><h2>Social account connections</h2><p>Connect business-owned accounts through each platform&apos;s official developer authorisation. This status panel does not accept passwords or access tokens.</p></div><span className="draftBadge">PUBLISHING OFF</span></div>
             <div className="socialProviderGrid">
-              {(socialConnections?.providers ?? platforms.map((platform) => ({ platform, oauth_configured: false, connection_count: 0, connect_enabled: false, status: "checking", required_environment: [] }))).map((provider) => <article className="socialProviderCard" key={provider.platform}><div className="socialProviderTop"><strong>{provider.platform}</strong><span>{provider.connection_count ? provider.connection_count + " linked" : "Not connected"}</span></div><p>{provider.oauth_configured ? "Developer app credentials detected. OAuth flow still needs implementation and provider review." : "Developer app credentials and callback setup are still required."}</p><small>{provider.status === "ready_for_oauth_implementation" ? "Configuration detected · Connection flow pending" : "Setup required · Connection unavailable"}</small><button className="secondaryButton" type="button" disabled>Connect account (not enabled)</button></article>)}
+              {(socialConnections?.providers ?? platforms.map((platform) => ({ platform, oauth_configured: false, connection_count: 0, connect_enabled: false, status: "checking", required_environment: [] }))).map((provider) => <article className="socialProviderCard" key={provider.platform}><div className="socialProviderTop"><strong>{provider.platform}</strong><span>{provider.connection_count ? provider.connection_count + " linked" : "Not connected"}</span></div><p>{provider.oauth_configured ? "Developer app credentials detected. OAuth flow still needs implementation and provider review." : "Developer app credentials and callback setup are still required."}</p><small>{provider.status === "ready_for_oauth_implementation" ? "Configuration detected · Connection flow pending" : "Setup required · Connection unavailable"}</small><a className="developerPortalLink" href={provider.platform === "Facebook" || provider.platform === "Instagram" ? "https://developers.facebook.com/apps/" : provider.platform === "LinkedIn" ? "https://www.linkedin.com/developers/apps" : "https://developers.tiktok.com/"} target="_blank" rel="noreferrer">Open {provider.platform === "Facebook" || provider.platform === "Instagram" ? "Meta" : provider.platform} developer portal ↗</a><button className="secondaryButton" type="button" disabled>Connect account (OAuth setup pending)</button></article>)}
             </div>
             <p className="previewFootnote">{socialConnections?.message ?? "Checking platform connection status…"}</p>
           </section>

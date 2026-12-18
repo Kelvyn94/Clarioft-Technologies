@@ -18,11 +18,16 @@ from starlette.responses import JSONResponse
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from sqlalchemy import func, inspect as sa_inspect, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from app.marketing.database import configure_database, get_session_factory
 from app.marketing.campaign_metadata import decode_campaign_description, encode_campaign_description
 from app.marketing.campaign_templates import list_campaign_templates
-from app.marketing.models import MarketingCampaign, MarketingMediaAsset, MarketingPost
+from app.marketing.models import (
+    MarketingCampaign, MarketingMediaAsset, MarketingMetricImport,
+    MarketingPost, MarketingPostMetric,
+)
 from app.marketing.media import media_out, validate_canva_preview_url, validate_canva_url
 from app.marketing.router import _audit, _post_out
 
@@ -157,14 +162,143 @@ def list_sector_campaign_templates() -> list[dict[str, Any]]:
     annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
 )
 def get_analytics_readiness() -> dict[str, Any]:
-    """Describe the current analytics integration readiness; never fabricate performance data."""
+    """Report verified analytics storage and connection status without inventing metrics."""
+    required_columns = {
+        "marketing_metric_imports": {
+            "id", "source", "file_checksum", "status", "total_rows",
+            "accepted_rows", "rejected_rows", "imported_by", "created_at",
+        },
+        "marketing_post_metrics": {
+            "id", "import_id", "post_id", "platform", "metric_name",
+            "metric_value", "reporting_date", "source", "created_at",
+        },
+    }
+    missing: list[str] = []
+    try:
+        with _db_session() as db:
+            inspector = sa_inspect(db.get_bind())
+            for table_name, expected in required_columns.items():
+                if not inspector.has_table(table_name):
+                    missing.append(table_name)
+                    continue
+                actual = {column["name"] for column in inspector.get_columns(table_name)}
+                missing.extend(f"{table_name}.{column}" for column in sorted(expected - actual))
+            ready = not missing
+            import_count = db.query(MarketingMetricImport).count() if ready else 0
+            metric_count = db.query(MarketingPostMetric).count() if ready else 0
+    except SQLAlchemyError:
+        ready = False
+        missing = ["schema_inspection_failed"]
+        import_count = 0
+        metric_count = 0
+
     return {
         "enabled": False,
-        "storage_ready": False,
+        "storage_ready": ready,
+        "missing_storage_objects": missing,
+        "manual_csv_import_enabled": ready,
+        "automatic_collection_enabled": False,
         "source_connections": [],
-        "message": "No platform analytics sources are connected and no performance records are stored.",
-        "supported_metrics": ["reach", "impressions", "views", "watch_time_seconds", "likes", "comments", "shares", "saves", "clicks", "profile_visits", "direct_messages", "qualified_enquiries", "demo_bookings", "conversions"],
-        "required_dimensions": ["platform", "account_id", "campaign_id", "post_id", "metric_date", "currency"],
+        "import_count": import_count,
+        "metric_record_count": metric_count,
+        "message": (
+            "Analytics storage is ready for authenticated manual CSV imports. No social accounts are connected and automatic collection is disabled."
+            if ready else
+            "Analytics storage is not ready. Apply and verify the approved marketing analytics migration before importing metrics."
+        ),
+        "supported_metrics": [
+            "reach", "impressions", "views", "watch_time_seconds", "likes",
+            "comments", "shares", "saves", "clicks", "profile_visits",
+            "qualified_enquiries", "demo_bookings", "conversions",
+        ],
+        "required_dimensions": [
+            "platform", "post_id", "metric_name", "metric_value", "reporting_date",
+        ],
+    }
+
+
+@mcp.tool(
+    title="Get campaign performance summary",
+    annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
+)
+def get_analytics_summary(
+    platform: str | None = None,
+    metric_name: str | None = None,
+    limit: int = 100,
+) -> dict[str, Any]:
+    """Read aggregated post performance by campaign, post, platform, metric and reporting date.
+
+    Only imported aggregate figures are returned. This tool never creates or changes analytics records.
+    """
+    if not 1 <= limit <= 500:
+        raise ValueError("limit must be between 1 and 500.")
+    if platform is not None and platform not in _ALLOWED_PLATFORMS:
+        raise ValueError("Unsupported platform filter.")
+    allowed_metrics = {
+        "reach", "impressions", "views", "watch_time_seconds", "likes",
+        "comments", "shares", "saves", "clicks", "profile_visits",
+        "qualified_enquiries", "demo_bookings", "conversions",
+    }
+    if metric_name is not None and metric_name not in allowed_metrics:
+        raise ValueError("Unsupported metric filter.")
+
+    with _db_session() as db:
+        statement = (
+            select(
+                MarketingPostMetric.post_id,
+                MarketingPost.title.label("post_title"),
+                MarketingPost.campaign_id,
+                MarketingCampaign.name.label("campaign_name"),
+                MarketingPostMetric.platform,
+                MarketingPostMetric.metric_name,
+                MarketingPostMetric.reporting_date,
+                func.sum(MarketingPostMetric.metric_value).label("total"),
+            )
+            .join(MarketingPost, MarketingPost.id == MarketingPostMetric.post_id)
+            .outerjoin(MarketingCampaign, MarketingCampaign.id == MarketingPost.campaign_id)
+            .group_by(
+                MarketingPostMetric.post_id,
+                MarketingPost.title,
+                MarketingPost.campaign_id,
+                MarketingCampaign.name,
+                MarketingPostMetric.platform,
+                MarketingPostMetric.metric_name,
+                MarketingPostMetric.reporting_date,
+            )
+            .order_by(
+                MarketingPostMetric.reporting_date.desc(),
+                MarketingPostMetric.platform,
+                MarketingPostMetric.metric_name,
+                MarketingPost.title,
+            )
+            .limit(limit)
+        )
+        if platform is not None:
+            statement = statement.where(MarketingPostMetric.platform == platform)
+        if metric_name is not None:
+            statement = statement.where(MarketingPostMetric.metric_name == metric_name)
+        rows = db.execute(statement).all()
+
+    return {
+        "filters": {"platform": platform, "metric_name": metric_name},
+        "returned_groups": len(rows),
+        "rows": [
+            {
+                "post_id": post_id,
+                "post_title": post_title,
+                "campaign_id": campaign_id,
+                "campaign_name": campaign_name,
+                "platform": row_platform,
+                "metric_name": row_metric,
+                "reporting_date": reporting_date.date().isoformat(),
+                "total": total,
+            }
+            for (
+                post_id, post_title, campaign_id, campaign_name, row_platform,
+                row_metric, reporting_date, total,
+            ) in rows
+        ],
+        "note": "Values are imported aggregate metrics, not estimates. Missing rows mean no data was imported for that grouping.",
     }
 
 

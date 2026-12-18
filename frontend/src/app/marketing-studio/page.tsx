@@ -37,8 +37,6 @@ type CampaignTemplate = { id: string; name: string; sector: string; target_audie
 type CampaignSummary = { id: string; name: string; sector: string | null; target_audience: string | null; description: string | null; status: string };
 type AnalyticsReadiness = { enabled: boolean; storage_ready: boolean; missing_storage_objects?: string[]; source_connections: string[]; message: string; supported_metrics: string[]; required_dimensions: string[] };
 type AnalyticsSummaryRow = { platform: Platform; metric: string; reporting_date: string; total: number };
-type SocialProvider = { platform: Platform; oauth_configured: boolean; connection_count: number; connect_enabled: boolean; status: string; required_environment: string[] };
-type SocialConnections = { enabled: boolean; providers: SocialProvider[]; connections: Array<{ id: string; platform: Platform; account_name: string | null; status: string; scopes: string[] }>; publishing_enabled: boolean; message: string };
 
 const platforms: Platform[] = ["Facebook", "Instagram", "LinkedIn", "TikTok"];
 
@@ -105,7 +103,7 @@ export default function MarketingStudioPage() {
   const [claudeBriefCopied, setClaudeBriefCopied] = useState(false);
   const [sharingPlatform, setSharingPlatform] = useState<Platform | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [socialConnections, setSocialConnections] = useState<SocialConnections | null>(null);
+  const [activeStage, setActiveStage] = useState<"create" | "review" | "results">("create");
   const [selectedId, setSelectedId] = useState("");
   const [selectedPost, setSelectedPost] = useState<StudioPost | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -127,15 +125,13 @@ export default function MarketingStudioPage() {
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
     setUser(auth);
-    const [rows, campaignRows, templateRows, analytics, connections] = await Promise.all([
+    const [rows, campaignRows, templateRows, analytics] = await Promise.all([
       api<ApiPost[]>("/posts"),
       api<CampaignSummary[]>("/campaigns"),
       api<CampaignTemplate[]>("/campaign-templates"),
       api<AnalyticsReadiness>("/analytics/status"),
-      api<SocialConnections>("/connections"),
     ]);
     setAnalyticsReadiness(analytics);
-    setSocialConnections(connections);
     setCampaigns(campaignRows);
     setCampaignTemplates(templateRows);
     const mapped = rows.map(fromApi);
@@ -155,19 +151,17 @@ export default function MarketingStudioPage() {
       .then(async (auth) => {
         if (!active) return;
         setUser(auth);
-        const [rows, campaignRows, templateRows, analytics, connections] = await Promise.all([
+        const [rows, campaignRows, templateRows, analytics] = await Promise.all([
           api<ApiPost[]>("/posts"),
           api<CampaignSummary[]>("/campaigns"),
           api<CampaignTemplate[]>("/campaign-templates"),
           api<AnalyticsReadiness>("/analytics/status"),
-          api<SocialConnections>("/connections"),
-            ]);
+        ]);
         if (!active) return;
         setCampaigns(campaignRows);
         setCampaignTemplates(templateRows);
         setAnalyticsReadiness(analytics);
-        setSocialConnections(connections);
-            const mapped = rows.map(fromApi);
+        const mapped = rows.map(fromApi);
         setPosts(mapped);
         setSelectedId(mapped[0]?.id ?? "");
         setSelectedPost(mapped[0] ?? null);
@@ -182,6 +176,15 @@ export default function MarketingStudioPage() {
       .finally(() => { if (active) setHydrated(true); });
     return () => { active = false; };
   }, []);
+
+  useEffect(() => {
+    if (activeStage !== "results" || !user?.authenticated) return;
+    let active = true;
+    api<AnalyticsSummaryRow[]>("/analytics/summary")
+      .then((rows) => { if (active) setAnalyticsSummary(rows); })
+      .catch((err: unknown) => { if (active) setAnalyticsImportMessage(err instanceof Error ? err.message : "Analytics summary is not available yet."); });
+    return () => { active = false; };
+  }, [activeStage, user]);
 
   const approvedCount = posts.filter((post) => post.status === "approved").length;
   const draftCount = posts.filter((post) => post.status === "draft").length;
@@ -202,10 +205,10 @@ export default function MarketingStudioPage() {
     const post: StudioPost = {
       id: `new-${crypto.randomUUID()}`,
       campaignId: null,
-      title: "Untitled social post",
-      campaign: "",
+      title: "New retail campaign post",
+      campaign: "Know Your Stock. Know Your Sales.",
       caption: "",
-      platforms: ["Facebook"],
+      platforms: ["Facebook", "Instagram", "LinkedIn", "TikTok"],
       status: "draft",
       revision: 1,
       updatedAt: new Date().toISOString(),
@@ -215,6 +218,8 @@ export default function MarketingStudioPage() {
     setSelectedId(post.id);
     setNotice("New unsaved draft. Save it to store it securely in the database.");
     setError("");
+    setActiveStage("review");
+    window.setTimeout(() => document.getElementById("review")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
   }
 
   async function signIn(event: React.FormEvent<HTMLFormElement>) {
@@ -455,8 +460,12 @@ export default function MarketingStudioPage() {
       "Brand: Clarioft Technologies. Tagline: Simplifying Business Through Technology.",
       "Brand colours: teal #19C6B1 and deep navy #0B1725. Keep claims factual; do not invent customers, results, prices or capabilities.",
       "Target market: Kenyan SMEs, initially Kiambu County and wholesale/retail businesses.",
-      "Develop practical, audience-specific social content. Return separate Facebook, Instagram, LinkedIn and TikTok adaptations where relevant. Include visual and short-video concepts only when useful.",
-      "Focus on qualified enquiries, not vanity metrics. Label assumptions and request missing product facts instead of inventing them.",
+      "Develop distinct Facebook, Instagram, LinkedIn and TikTok adaptations. Each needs its own hook, length, tone and CTA—not a copied caption.",
+      "Focus on qualified enquiries. Never invent customers, results, prices, phone numbers, emails, URLs or product capabilities.",
+      "For Know Your Stock. Know Your Sales.: target retail and wholesale owners in Kiambu County and nearby, including Ruiru, Thika, Limuru, Kikuyu and Githunguri. Address stock uncertainty, stockouts, overbuying and sales recorded in notebooks.",
+      "Only claim inventory visibility and sales management. Do NOT claim M-Pesa, receipts, barcode scanning, offline mode, integrations or other unverified features.",
+      "Suggested CTA: Message us to enquire. Use natural Kenyan English or light Swahili where appropriate.",
+      "Return valid JSON in a fenced code block using {name,description,sector,target_audience,posts:[{title,caption,platforms}]}. Set sector to retail_wholesale. Create exactly four separate draft posts, one each for Facebook, Instagram, LinkedIn and TikTok; each post must have exactly one platform. This package must be ready for the Marketing Studio campaign importer. Do not publish.",
       "",
       "CAMPAIGN: " + campaign,
       "SELECTED POST: " + (selectedPost?.title ?? "Not selected"),
@@ -465,7 +474,7 @@ export default function MarketingStudioPage() {
       "RELATED POSTS: " + relatedPosts.map((post) => post.title + " [" + post.platforms.join(", ") + "]").join("; "),
       "VERIFIED ANALYTICS: " + (analyticsSummary.length ? analyticsSummary.slice(0, 12).map((row) => row.reporting_date + " " + row.platform + " " + row.metric + "=" + row.total).join("; ") : "No verified metrics imported. Do not assume performance figures."),
       "",
-      "Return: objective and audience; platform-specific copy; CTA; visual/image prompt; optional 20-30 second video script; simple measurement plan."
+      "After the JSON, provide a 3-slide carousel concept (1080x1350), a 20-25 second vertical video script, a weekly measurement plan, and missing product facts needing owner confirmation. Use the supplied official logo asset; never redraw or approximate it."
     ].join("\n");
     try {
       await navigator.clipboard.writeText(context);
@@ -616,13 +625,9 @@ export default function MarketingStudioPage() {
         <div className="brand"><Image className="brandMark" src="/brand/clarioft-mark.svg" alt="Clarioft Technologies logo" width={39} height={39} /><span><strong>CLARIOFT</strong><small>MARKETING STUDIO</small></span></div>
         <div className="workspaceLabel">WORKSPACE</div>
         <nav className="sideNav" aria-label="Marketing workspace">
-          <a className="activeNav" href="#overview" onClick={() => setSidebarOpen(false)}><span>▦</span> Overview</a>
-          <a href="#editor" onClick={() => setSidebarOpen(false)}><span>✎</span> Create & review</a>
-          <a href="#ai-assistant" onClick={() => setSidebarOpen(false)}><span>✦</span> Claude handoff</a>
-          <a href="#library" onClick={() => setSidebarOpen(false)}><span>▤</span> Saved content</a>
-          <a href="#analytics" onClick={() => setSidebarOpen(false)}><span>⌁</span> Performance</a>
-          <a href="#social-connections" onClick={() => setSidebarOpen(false)}><span>◎</span> Social channels</a>
-          <a href="#workflow" onClick={() => setSidebarOpen(false)}><span>◷</span> Publishing status</a>
+          <a className={activeStage === "create" ? "activeNav" : ""} href="#create" onClick={() => { setActiveStage("create"); setSidebarOpen(false); }}><span>01</span> Create</a>
+          <a className={activeStage === "review" ? "activeNav" : ""} href="#review" onClick={() => { setActiveStage("review"); setSidebarOpen(false); }}><span>02</span> Review & share</a>
+          <a className={activeStage === "results" ? "activeNav" : ""} href="#results" onClick={() => { setActiveStage("results"); setSidebarOpen(false); }}><span>03</span> Results</a>
         </nav>
         <div className="sidebarBottom"><span className="secureDot" /><div><strong>Private workspace</strong><small>Signed in as {user.email}</small></div></div>
       </aside>
@@ -642,21 +647,23 @@ export default function MarketingStudioPage() {
           <div className="notice"><span>i</span><p>{notice}</p></div>
           {error && <div className="notice" role="alert"><span>!</span><p>{error}</p></div>}
 
+          <nav className="workflowSteps" aria-label="Marketing workflow"><a href="#create" onClick={() => setActiveStage("create")} className={activeStage === "create" ? "workflowStepActive" : "workflowStep"}><span>01</span><strong>Create</strong><small>Plan and prepare content</small></a><a href="#review" onClick={() => setActiveStage("review")} className={activeStage === "review" ? "workflowStepActive" : "workflowStep"}><span>02</span><strong>Review</strong><small>Edit, approve and share</small></a><a href="#results" onClick={() => setActiveStage("results")} className={activeStage === "results" ? "workflowStepActive" : "workflowStep"}><span>03</span><strong>Results</strong><small>Learn from verified data</small></a></nav>
+
           <section className="stats" aria-label="Content summary">
             <article><span className="statIcon">▤</span><div><small>CONTENT ITEMS</small><strong>{posts.length.toString().padStart(2, "0")}</strong><span>Stored in database</span></div></article>
             <article><span className="statIcon">✎</span><div><small>DRAFTS</small><strong>{draftCount.toString().padStart(2, "0")}</strong><span>Awaiting review</span></div></article>
             <article><span className="statIcon">✓</span><div><small>APPROVED</small><strong>{approvedCount.toString().padStart(2, "0")}</strong><span>Revision approved</span></div></article>
-            <article><span className="statIcon">◎</span><div><small>CONNECTED CHANNELS</small><strong>{socialConnections?.providers.filter((provider) => provider.connection_count > 0).length ?? 0}</strong><span>Linked business channels</span></div></article>
+            <article><span className="statIcon">▦</span><div><small>CAMPAIGNS</small><strong>{campaigns.length.toString().padStart(2, "0")}</strong><span>Organised workstreams</span></div></article>
           </section>
 
-          <section className="assistantPanel" id="ai-assistant">
+          <section className="assistantPanel" id="create">
             <div className="assistantHeader">
               <div><span className="eyebrow">FREE MANUAL AI WORKFLOW</span><h2>Prepare a brief for Claude</h2><p>Copy your brand rules, selected post, campaign context and verified metrics. Paste the brief into Claude; no paid API key or MCP change is needed.</p></div>
               <span className="assistantStatus">COPY → PASTE → REVIEW</span>
             </div>
             <div className="assistantActions">
               <span>Claude creates strategy, platform variations and creative prompts. You decide what returns to the editor; nothing is published automatically.</span>
-              <button className="primaryButton" type="button" onClick={copyClaudeBrief}>{claudeBriefCopied ? "Brief copied ✓" : "Copy brief for Claude →"}</button>
+              <div className="assistantActionButtons"><button className="primaryButton" type="button" onClick={copyClaudeBrief}>{claudeBriefCopied ? "Brief copied ✓" : "Copy brief for Claude →"}</button><button className="secondaryButton" type="button" onClick={createDraft}>＋ Start a retail post</button></div>
             </div>
           </section>
 
@@ -691,7 +698,7 @@ export default function MarketingStudioPage() {
             {importOpen && <div className="importPanelBody"><label className="fieldLabel">CAMPAIGN JSON PACKAGE<textarea rows={10} value={importJson} onChange={(event) => setImportJson(event.target.value)} placeholder={'Paste the campaign JSON supplied by ChatGPT…'} /></label><div className="importActions"><span>Up to 20 posts per campaign. Imported posts remain drafts.</span><button className="primaryButton" type="button" onClick={importCampaign} disabled={busy || !importJson.trim()}>{busy ? "Importing…" : "Import drafts"}</button></div><button className="textButton" type="button" onClick={() => setImportJson(JSON.stringify({ name: "Clarioft weekly campaign", description: "A sample campaign created with ChatGPT.", posts: [{ title: "Business technology that works for you", caption: "Practical technology can make everyday business operations clearer and easier to manage. Talk to Clarioft Technologies about systems designed around your workflows.", platforms: ["Facebook", "LinkedIn"] }] }, null, 2))}>Load example package</button></div>}
           </details>
 
-          <section className="workspaceGrid" id="editor">
+          <section className="workspaceGrid" id="review">
             <div className="editorPanel">
               <div className="panelHeading"><div><span className="eyebrow">CONTENT WORKBENCH</span><h2>Post editor</h2></div><span className="draftBadge">{selectedPost?.status ?? "No draft"}</span></div>
               {selectedPost ? <>
@@ -739,16 +746,8 @@ export default function MarketingStudioPage() {
             </aside>
           </section>
 
-          <section className="libraryPanel socialConnectionsPanel" id="social-connections">
-            <div className="panelHeading"><div><span className="eyebrow">OFFICIAL PLATFORM AUTHORISATION</span><h2>Social account connections</h2><p>Connect business-owned accounts through each platform&apos;s official developer authorisation. This status panel does not accept passwords or access tokens.</p></div><span className="draftBadge">PUBLISHING OFF</span></div>
-            <div className="socialProviderGrid">
-              {(socialConnections?.providers ?? platforms.map((platform) => ({ platform, oauth_configured: false, connection_count: 0, connect_enabled: false, status: "checking", required_environment: [] }))).map((provider) => <article className="socialProviderCard" key={provider.platform}><div className="socialProviderTop"><strong>{provider.platform}</strong><span>{provider.connection_count ? provider.connection_count + " linked" : "Not connected"}</span></div><p>{provider.oauth_configured ? "Developer app credentials detected. OAuth flow still needs implementation and provider review." : "Developer app credentials and callback setup are still required."}</p><small>{provider.status === "ready_for_oauth_implementation" ? "Configuration detected · Connection flow pending" : "Setup required · Connection unavailable"}</small><a className="developerPortalLink" href={provider.platform === "Facebook" || provider.platform === "Instagram" ? "https://developers.facebook.com/apps/" : provider.platform === "LinkedIn" ? "https://www.linkedin.com/developers/apps" : "https://developers.tiktok.com/"} target="_blank" rel="noreferrer">Open {provider.platform === "Facebook" || provider.platform === "Instagram" ? "Meta" : provider.platform} developer portal ↗</a><button className="secondaryButton" type="button" disabled>Connect account (OAuth setup pending)</button></article>)}
-            </div>
-            <p className="previewFootnote">{socialConnections?.message ?? "Checking platform connection status…"}</p>
-          </section>
-
-          <details className="libraryPanel analyticsPanel optionalPanel" id="analytics">
-            <summary className="optionalSummary"><span><small>WEEKLY REVIEW</small><strong>Performance & learning</strong></span><span className="summaryHint">Open to import results and review metrics</span></summary>
+          <details className="libraryPanel analyticsPanel optionalPanel" id="results" open={activeStage === "results"}>
+            <summary className="optionalSummary" onClick={() => setActiveStage("results")}><span><small>WEEKLY REVIEW</small><strong>Performance & learning</strong></span><span className="summaryHint">Open to import results and review metrics</span></summary>
             <div className="panelHeading"><div><span className="eyebrow">CAMPAIGN INTELLIGENCE</span><h2>Performance & learning</h2><p>Measure meaningful outcomes across channels and improve the next campaign using verified results.</p></div><span className="draftBadge">{analyticsReadiness?.enabled ? "CONNECTED" : "NOT CONNECTED"}</span></div>
             <div className="analyticsStatus"><div><span className="analyticsStatusDot" /><div><strong>{analyticsReadiness?.message ?? "Checking analytics readiness…"}</strong><small>{analyticsReadiness?.storage_ready ? "Analytics storage configured." : "No analytics records are stored. No figures are estimated or fabricated."}</small></div></div></div>
             <div className="analyticsImportPanel">

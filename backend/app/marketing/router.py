@@ -10,7 +10,8 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.marketing.database import get_db
@@ -396,13 +397,45 @@ def reject_post(post_id: str, request: Request, db: DB):
 @router.get("/analytics/status")
 def analytics_status(request: Request, db: DB):
     _session(request, db)
+    required_columns = {
+        "marketing_metric_imports": {
+            "id", "source", "file_checksum", "status", "total_rows",
+            "accepted_rows", "rejected_rows", "imported_by", "created_at",
+        },
+        "marketing_post_metrics": {
+            "id", "import_id", "post_id", "platform", "metric_name",
+            "metric_value", "reporting_date", "source", "created_at",
+        },
+    }
+    missing_storage_objects = []
+    try:
+        inspector = sa_inspect(db.get_bind())
+        for table_name, expected_columns in required_columns.items():
+            if not inspector.has_table(table_name):
+                missing_storage_objects.append(table_name)
+                continue
+            actual_columns = {column["name"] for column in inspector.get_columns(table_name)}
+            missing_columns = expected_columns - actual_columns
+            missing_storage_objects.extend(
+                f"{table_name}.{column}" for column in sorted(missing_columns)
+            )
+        storage_ready = not missing_storage_objects
+    except SQLAlchemyError:
+        storage_ready = False
+        missing_storage_objects = ["schema_inspection_failed"]
+
     return {
         "enabled": False,
-        "storage_ready": False,
+        "storage_ready": storage_ready,
+        "missing_storage_objects": missing_storage_objects,
         "source_connections": [],
-        "message": "Analytics ingestion is not configured. No social performance data is being collected.",
-        "supported_metrics": ["reach", "impressions", "views", "watch_time_seconds", "likes", "comments", "shares", "saves", "clicks", "profile_visits", "direct_messages", "qualified_enquiries", "demo_bookings", "conversions"],
-        "required_dimensions": ["platform", "account_id", "campaign_id", "post_id", "metric_date", "currency"],
+        "message": (
+            "Analytics storage is ready. Import aggregated platform metrics using the CSV importer; social account connections and automatic collection remain disabled."
+            if storage_ready
+            else "Analytics storage is not ready. Apply the approved marketing analytics database migration before importing metrics."
+        ),
+        "supported_metrics": ["reach", "impressions", "views", "watch_time_seconds", "likes", "comments", "shares", "saves", "clicks", "profile_visits", "qualified_enquiries", "demo_bookings", "conversions"],
+        "required_dimensions": ["platform", "post_id", "metric_name", "metric_value", "reporting_date"],
     }
 
 

@@ -46,7 +46,7 @@ class MarketingMediaAsset(Base):
     asset_type: Mapped[str] = mapped_column(String(24), nullable=False)
     title: Mapped[str] = mapped_column(String(180), nullable=False)
     external_asset_id: Mapped[str | None] = mapped_column(String(180), nullable=True)
-    share_url: Mapped[str] = mapped_column(Text, nullable=False)
+    share_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     preview_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)

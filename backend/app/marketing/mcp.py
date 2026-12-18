@@ -267,17 +267,17 @@ def attach_media_to_post(
     post_id: str,
     asset_type: str,
     title: str,
-    share_url: str,
+    share_url: str | None = None,
     preview_url: str | None = None,
     external_asset_id: str | None = None,
     page_count: int | None = None,
     duration_seconds: int | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Attach a Canva asset to a saved post. Pass a full canva.com edit/share URL as share_url.
-    For thumbnails, pass the image URL returned by Canva read_design/get_design_pages (media.canva.com)
-    as preview_url; never pass the editable design URL as the preview. Carousel assets require 3 pages.
-    This never publishes."""
+    """Attach a Canva design or standalone Canva asset to a saved post.
+    Provide share_url for an editable design, or external_asset_id for a standalone Canva asset ID supplied by the caller. The ID is stored as supplied and is not independently verified against Canva.
+    Optional preview_url must be a Canva-hosted image URL. Include actual width/height for media dimensions.
+    Carousel assets require exactly 3 pages. This never publishes."""
     if asset_type not in {"image", "canva_design", "carousel", "video"}:
         raise ValueError("Unsupported asset type. Choose image, canva_design, carousel or video.")
     clean_title = title.strip()
@@ -294,10 +294,20 @@ def attach_media_to_post(
     if len(str(metadata or {}).encode("utf-8")) > 10000:
         raise ValueError("Media metadata is too large.")
     if asset_type == "video":
-        ratio = (metadata or {}).get("aspect_ratio")
-        if ratio not in {"9:16", "PORTRAIT_9_16"}:
-            raise ValueError("Video assets must declare a vertical 9:16 aspect_ratio in metadata.")
-    share = validate_canva_url(share_url, required=True)
+        dims = metadata or {}
+        width, height = dims.get("width"), dims.get("height")
+        if width is None or height is None:
+            raise ValueError("Video metadata must include the actual width and height.")
+        if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+            raise ValueError("Video width and height must be positive integers.")
+        if width >= height:
+            raise ValueError("Video media must be portrait; provide its actual dimensions.")
+        dims["aspect_ratio"] = f"{width}:{height}"
+    share = validate_canva_url(share_url, required=False)
+    if not share and not (external_asset_id and external_asset_id.strip()):
+        raise ValueError("Provide a Canva share URL or a Canva asset ID.")
+    if external_asset_id and not external_asset_id.strip():
+        raise ValueError("Canva asset ID cannot be blank.")
     preview = validate_canva_preview_url(preview_url)
     with _db_session() as db:
         post = db.get(MarketingPost, post_id)

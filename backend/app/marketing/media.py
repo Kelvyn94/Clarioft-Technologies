@@ -50,6 +50,8 @@ def media_out(asset: MarketingMediaAsset) -> dict:
         "title": asset.title,
         "external_asset_id": asset.external_asset_id,
         "share_url": asset.share_url,
+        "width": (asset.metadata_json or {}).get("width"),
+        "height": (asset.metadata_json or {}).get("height"),
         "preview_url": asset.preview_url,
         "page_count": asset.page_count,
         "duration_seconds": asset.duration_seconds,

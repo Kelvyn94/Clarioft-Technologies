@@ -425,7 +425,71 @@ def test_vertical_video_media_requires_9_16_metadata(client):
     invalid = client.post(f"/api/marketing/posts/{post['id']}/media", headers=headers, json=base)
     assert invalid.status_code == 422
     valid = client.post(f"/api/marketing/posts/{post['id']}/media", headers=headers, json={
-        **base, "metadata": {"aspect_ratio": "9:16"}
+        **base, "metadata": {"width": 768, "height": 1344}
     })
     assert valid.status_code == 201
-    assert valid.json()["metadata"]["aspect_ratio"] == "9:16"
+    assert valid.json()["metadata"]["aspect_ratio"] == "768:1344"
+    assert valid.json()["width"] == 768
+    assert valid.json()["height"] == 1344
+
+
+def test_standalone_canva_asset_can_attach_without_share_url_and_keeps_dimensions(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    post = client.post("/api/marketing/posts", headers=headers, json={
+        "title": "Standalone Canva video", "caption": "A standalone Canva video attachment test.", "platforms": ["Instagram"]
+    }).json()
+    attached = client.post(f"/api/marketing/posts/{post['id']}/media", headers=headers, json={
+        "asset_type": "video",
+        "title": "Clarioft Retail Stock Control - Vertical Explainer",
+        "external_asset_id": "VAHeElI1KmE",
+        "preview_url": "https://media.canva.com/v2/files/thumbnail.jpg",
+        "duration_seconds": 15,
+        "metadata": {"width": 768, "height": 1344}
+    })
+    assert attached.status_code == 201
+    result = attached.json()
+    assert result["share_url"] is None
+    assert result["external_asset_id"] == "VAHeElI1KmE"
+    assert result["width"] == 768
+    assert result["height"] == 1344
+    assert result["metadata"]["aspect_ratio"] == "768:1344"
+    assert client.get(f"/api/marketing/posts/{post['id']}").json()["media_assets"][0]["id"] == result["id"]
+
+
+def test_standalone_canva_asset_requires_asset_id_when_share_url_missing(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    post = client.post("/api/marketing/posts", headers=headers, json={
+        "title": "Missing Canva identifier", "caption": "A test for required media identifiers.", "platforms": ["Instagram"]
+    }).json()
+    response = client.post(f"/api/marketing/posts/{post['id']}/media", headers=headers, json={
+        "asset_type": "video", "title": "Missing identifier", "duration_seconds": 15,
+        "metadata": {"width": 768, "height": 1344}
+    })
+    assert response.status_code == 422
+    assert "Canva share URL or a Canva asset ID" in response.json()["detail"]
+
+
+def test_mcp_attaches_standalone_canva_asset_without_share_url(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {"Authorization": "Bearer test-secret-token-long-enough-0123456789", "Accept": "application/json, text/event-stream"}
+    post = client.post("/api/marketing/posts", headers={"X-CSRF-Token": login(client)}, json={
+        "title": "MCP standalone asset", "caption": "A draft for standalone Canva media.", "platforms": ["Instagram"]
+    }).json()
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 88, "method": "tools/call",
+        "params": {"name": "attach_media_to_post", "arguments": {
+            "post_id": post["id"], "asset_type": "video",
+            "title": "Clarioft vertical test video",
+            "external_asset_id": "VAHeElI1KmE",
+            "preview_url": "https://media.canva.com/v2/files/thumbnail.jpg",
+            "duration_seconds": 15,
+            "metadata": {"width": 768, "height": 1344}
+        }}
+    })
+    assert response.status_code == 200
+    payload = json.loads(response.json()["result"]["content"][0]["text"])
+    assert payload["external_asset_id"] == "VAHeElI1KmE"
+    assert payload["share_url"] is None
+    assert payload["metadata"]["aspect_ratio"] == "768:1344"

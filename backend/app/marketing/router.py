@@ -391,6 +391,19 @@ def reject_post(post_id: str, request: Request, db: DB):
     return _post_out(post)
 
 
+@router.get("/analytics/status")
+def analytics_status(request: Request, db: DB):
+    _session(request, db)
+    return {
+        "enabled": False,
+        "storage_ready": False,
+        "source_connections": [],
+        "message": "Analytics ingestion is not configured. No social performance data is being collected.",
+        "supported_metrics": ["reach", "impressions", "views", "watch_time_seconds", "likes", "comments", "shares", "saves", "clicks", "profile_visits", "direct_messages", "qualified_enquiries", "demo_bookings", "conversions"],
+        "required_dimensions": ["platform", "account_id", "campaign_id", "post_id", "metric_date", "currency"],
+    }
+
+
 @router.get("/connections")
 def list_connections(request: Request, db: DB):
     _session(request, db)

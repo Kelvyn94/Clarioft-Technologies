@@ -128,3 +128,29 @@
 @media(max-width:850px){.studioLoadingBody{grid-template-columns:1fr;gap:34px;padding:45px 0}.studioLoadingIntro{max-width:600px}.studioSkeleton{transform:none}.studioLoadingIntro h1{font-size:clamp(36px,7vw,52px)}}
 @media(max-width:560px){.studioLoading{padding:20px 17px 17px}.studioLoadingTop{padding-bottom:15px}.studioLoadingBrand img{width:29px;height:36px}.studioLoadingSecure{font-size:7px;padding:7px 9px}.studioLoadingBody{padding:38px 0;gap:28px}.studioLoadingIntro h1{font-size:36px;letter-spacing:-1.8px}.studioLoadingIntro>p{font-size:12px}.studioSkeleton{padding:12px;border-radius:13px}.studioSkeletonStats{gap:7px}.studioSkeletonStats i{height:54px}.studioSkeletonGrid{gap:8px;grid-template-columns:1fr 1fr}.studioSkeletonEditor,.studioSkeletonPreview{min-height:165px;padding:10px;gap:10px}.studioSkeletonPreview i:nth-child(2){height:88px}.studioLoadingFooter{font-size:7px;flex-direction:column;gap:7px}}
 @media(prefers-reduced-motion:reduce){.studioLoading *{animation:none!important;transition:none!important}}
+
+/* Campaign variations, real creative previews and analytics readiness */
+.analyticsPanel{margin-top:18px;padding:19px 21px}
+.analyticsPanel .panelHeading p{margin:6px 0 0;color:#758a86;font-size:10px;line-height:1.6}
+.analyticsStatus{margin:12px 0;padding:12px 14px;border:1px solid #e6ece9;border-radius:9px;background:#f8fbfa}
+.analyticsStatus>div{display:flex;align-items:flex-start;gap:10px}
+.analyticsStatusDot{width:8px;height:8px;flex:none;margin-top:4px;border-radius:50%;background:#d2a34b;box-shadow:0 0 0 4px #d2a34b20}
+.analyticsStatus strong,.analyticsStatus small{display:block}
+.analyticsStatus strong{font-size:10px;color:#405b61;font-weight:700}
+.analyticsStatus small{margin-top:4px;font-size:9px;color:#859894}
+.analyticsGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.analyticsGrid article{min-width:0;padding:13px;border:1px solid #e7eeeb;border-radius:9px;background:#fff}
+.analyticsGrid article small,.analyticsGrid article strong,.analyticsGrid article span{display:block}
+.analyticsGrid article small{font-size:8px;letter-spacing:.8px;color:#849691;font-weight:800}
+.analyticsGrid article strong{margin:10px 0 5px;font-size:23px;color:#9eadaa;font-weight:600}
+.analyticsGrid article span{font-size:9px;color:#718681;line-height:1.5}
+.analyticsFooter{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;padding:12px 14px;border-radius:8px;background:#f1f7f5}
+.analyticsFooter strong,.analyticsFooter small{display:block}
+.analyticsFooter strong{font-size:10px;color:#31515a}
+.analyticsFooter small,.analyticsFooter>span{margin-top:4px;font-size:9px;color:#82938f}
+.previewPlatformPicker{margin:8px 10px;flex-wrap:wrap}
+.previewPlatformPicker button{padding:6px 9px;font-size:8px}
+.creativePreview{margin:10px;overflow:hidden;border-radius:9px;background:#eef3f2}
+.creativePreview img{display:block;width:100%;height:auto;max-height:390px;object-fit:contain}
+@media(max-width:900px){.analyticsGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.analyticsPanel{padding:13px}.analyticsGrid{gap:7px}.analyticsGrid article{padding:10px}.analyticsGrid article strong{font-size:19px}.analyticsFooter{align-items:flex-start;flex-direction:column}.previewPlatformPicker{margin:7px 8px}.creativePreview{margin:8px}}

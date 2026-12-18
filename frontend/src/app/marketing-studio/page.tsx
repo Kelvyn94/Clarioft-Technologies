@@ -89,19 +89,13 @@ export default function MarketingStudioPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("Connecting to your secure workspace…");
   const [error, setError] = useState("");
-  const [aiBrief, setAiBrief] = useState("");
-  const [aiTone, setAiTone] = useState("Professional");
-  const [aiCallToAction, setAiCallToAction] = useState("");
-  const [aiConfigured, setAiConfigured] = useState(false);
-  const [aiStatusMessage, setAiStatusMessage] = useState("Checking local AI availability…");
+  const [importJson, setImportJson] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
 
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
     setUser(auth);
     const rows = await api<ApiPost[]>("/posts");
-    const aiStatus = await api<{ configured: boolean; message: string }>("/ai/status");
-    setAiConfigured(aiStatus.configured);
-    setAiStatusMessage(aiStatus.message);
     const mapped = rows.map(fromApi);
     setPosts(mapped);
     setSelectedId((current) => mapped.some((post) => post.id === current) ? current : mapped[0]?.id ?? "");
@@ -120,10 +114,7 @@ export default function MarketingStudioPage() {
         if (!active) return;
         setUser(auth);
         const rows = await api<ApiPost[]>("/posts");
-        const aiStatus = await api<{ configured: boolean; message: string }>("/ai/status");
         if (!active) return;
-        setAiConfigured(aiStatus.configured);
-        setAiStatusMessage(aiStatus.message);
         const mapped = rows.map(fromApi);
         setPosts(mapped);
         setSelectedId(mapped[0]?.id ?? "");
@@ -240,27 +231,30 @@ export default function MarketingStudioPage() {
     }
   }
 
-  async function generateCaption() {
-    if (!selectedPost) return;
-    if (aiBrief.trim().length < 10) {
-      setError("Describe the post idea in at least 10 characters before generating.");
-      return;
-    }
-    if (!selectedPost.platforms.length) {
-      setError("Select at least one platform before generating content.");
-      return;
-    }
+  async function importCampaign() {
     setBusy(true);
     setError("");
     try {
-      const result = await api<{ caption: string; model: string }>("/ai/generate-caption", {
-        method: "POST",
-        body: JSON.stringify({ brief: aiBrief.trim(), platforms: selectedPost.platforms, tone: aiTone, call_to_action: aiCallToAction.trim() || null }),
-      });
-      updateSelected({ caption: result.caption });
-      setNotice(`AI draft generated with ${result.model}. Review and save it before approval.`);
+      const parsed = JSON.parse(importJson) as { name?: string; description?: string; posts?: Array<{ title?: string; caption?: string; platforms?: Platform[] }> };
+      if (!parsed.name || !Array.isArray(parsed.posts) || parsed.posts.length < 1 || parsed.posts.length > 20) {
+        throw new Error("The package needs a campaign name and between 1 and 20 posts.");
+      }
+      const allowed: Platform[] = ["Facebook", "Instagram", "LinkedIn", "TikTok"];
+      for (const post of parsed.posts) {
+        if (!post.title?.trim() || !post.caption?.trim() || !Array.isArray(post.platforms) || !post.platforms.length || post.platforms.some((item) => !allowed.includes(item))) {
+          throw new Error("Every post needs a title, caption and valid platform selection.");
+        }
+      }
+      const imported = await api<{ campaign_name: string; posts: ApiPost[] }>("/campaigns/import", { method: "POST", body: JSON.stringify(parsed) });
+      const created = imported.posts.map(fromApi);
+      setPosts((current) => [...created, ...current]);
+      setSelectedPost(created[0]);
+      setSelectedId(created[0].id);
+      setImportJson("");
+      setImportOpen(false);
+      setNotice(`Imported ${created.length} campaign posts into Marketing Studio as drafts.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not generate a caption.");
+      setError(err instanceof Error ? err.message : "Could not import this campaign package.");
     } finally {
       setBusy(false);
     }
@@ -402,6 +396,11 @@ export default function MarketingStudioPage() {
             <article><span className="statIcon">◎</span><div><small>CONNECTED CHANNELS</small><strong>00</strong><span>OAuth not configured</span></div></article>
           </section>
 
+          <section className="importPanel">
+            <div className="importPanelHeader"><div><span className="eyebrow">CHATGPT CAMPAIGN HANDOFF</span><h2>Bring your AI-created content into Clarioft</h2><p>Create your campaign with ChatGPT, then import the structured package here. No API subscription or local AI model is needed.</p></div><button className="secondaryButton" type="button" onClick={() => setImportOpen((value) => !value)}>{importOpen ? "Close importer" : "Import campaign"}</button></div>
+            {importOpen && <div className="importPanelBody"><label className="fieldLabel">CAMPAIGN JSON PACKAGE<textarea rows={10} value={importJson} onChange={(event) => setImportJson(event.target.value)} placeholder={'Paste the campaign JSON supplied by ChatGPT…'} /></label><div className="importActions"><span>Up to 20 posts per campaign. Imported posts remain drafts.</span><button className="primaryButton" type="button" onClick={importCampaign} disabled={busy || !importJson.trim()}>{busy ? "Importing…" : "Import drafts"}</button></div><button className="textButton" type="button" onClick={() => setImportJson(JSON.stringify({ name: "Clarioft weekly campaign", description: "A sample campaign created with ChatGPT.", posts: [{ title: "Business technology that works for you", caption: "Practical technology can make everyday business operations clearer and easier to manage. Talk to Clarioft Technologies about systems designed around your workflows.", platforms: ["Facebook", "LinkedIn"] }] }, null, 2))}>Load example package</button></div>}
+          </section>
+
           <section className="workspaceGrid" id="editor">
             <div className="editorPanel">
               <div className="panelHeading"><div><span className="eyebrow">CONTENT WORKBENCH</span><h2>Post editor</h2></div><span className="draftBadge">{selectedPost?.status ?? "No draft"}</span></div>
@@ -412,13 +411,6 @@ export default function MarketingStudioPage() {
                 <div className="platforms" id="channels">
                   {platforms.map((platform) => <button type="button" key={platform} onClick={() => togglePlatform(platform)} className={selectedPost.platforms.includes(platform) ? "platformSelected" : "platformButton"} aria-pressed={selectedPost.platforms.includes(platform)}><span>{platformInitial(platform)}</span>{platform}<small>{selectedPost.platforms.includes(platform) ? "Selected" : "Select"}</small></button>)}
                 </div>
-                <section className="aiComposer" aria-label="AI content assistant">
-                  <div className="aiComposerHeading"><div><span className="eyebrow">CONTENT ASSISTANT</span><strong>Draft with local AI</strong></div><span className={aiConfigured ? "aiLocalBadge aiReady" : "aiLocalBadge aiUnavailable"}>{aiConfigured ? "LOCAL MODEL READY" : "AI NOT CONNECTED"}</span></div>
-                  <label className="fieldLabel">WHAT SHOULD THIS POST COMMUNICATE?<textarea value={aiBrief} onChange={(event) => setAiBrief(event.target.value)} rows={3} placeholder="Example: Explain how a simple POS system helps a small shop track stock and daily sales." /></label>
-                  <div className="aiOptions"><label className="fieldLabel">TONE<select value={aiTone} onChange={(event) => setAiTone(event.target.value)}><option>Professional</option><option>Friendly</option><option>Educational</option><option>Persuasive</option></select></label><label className="fieldLabel">CALL TO ACTION<input value={aiCallToAction} onChange={(event) => setAiCallToAction(event.target.value)} placeholder="e.g. Message us to discuss your needs" /></label></div>
-                  <button type="button" className="aiGenerateButton" onClick={generateCaption} disabled={busy || !aiConfigured || !aiBrief.trim() || !selectedPost.platforms.length}>{busy ? "Working…" : "✦ Generate caption"}</button>
-                  <p className="aiComposerHint">{aiStatusMessage} Generated copy is only a draft. Check every claim, edit it and save it yourself. No content is published automatically.</p>
-                </section>
                 <label className="fieldLabel">CAPTION<textarea value={selectedPost.caption} onChange={(event) => updateSelected({ caption: event.target.value })} rows={9} placeholder="Your reviewed caption will appear here..." /></label>
                 <div className="editorFooter"><span>Revision {selectedPost.revision} · changes must be saved before approval</span><button className="secondaryButton" onClick={saveSelected} disabled={busy}>{busy ? "Saving…" : "Save draft"}</button></div>
                 <div className="approvalRow"><div><strong>Review before publishing</strong><small>Approval records your review only. It does not publish the post.</small></div><button className="approveButton" onClick={approveSelected} disabled={busy || selectedPost.id.startsWith("new-")}>✓ Approve content</button></div>

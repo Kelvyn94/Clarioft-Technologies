@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -176,3 +178,59 @@ def test_ai_status_reports_local_model_unconfigured(client, monkeypatch):
     assert response.status_code == 200
     assert response.json()["configured"] is False
     assert response.json()["provider"] == "Ollama (local)"
+
+
+def test_mcp_endpoint_requires_bearer_token(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough")
+    response = client.post("/api/marketing/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+    assert response.status_code == 401
+
+
+def test_mcp_initialize_and_list_tools(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough")
+    headers = {"Authorization": "Bearer test-secret-token-long-enough"}
+    initialized = client.post("/api/marketing/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}})
+    assert initialized.status_code == 200
+    assert initialized.json()["result"]["serverInfo"]["name"] == "clarioft-marketing-studio"
+    listed = client.post("/api/marketing/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    names = [tool["name"] for tool in listed.json()["result"]["tools"]]
+    assert "create_campaign_bundle" in names
+    assert "create_post" in names
+    assert "update_post" in names
+
+
+def test_mcp_campaign_bundle_saves_posts_as_drafts(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough")
+    headers = {"Authorization": "Bearer test-secret-token-long-enough"}
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "create_campaign_bundle", "arguments": {
+            "name": "ChatGPT test campaign",
+            "posts": [
+                {"title": "Facebook test post", "caption": "A practical caption for a test campaign.", "platforms": ["Facebook"]},
+                {"title": "LinkedIn test post", "caption": "A professional caption for a test campaign.", "platforms": ["LinkedIn"]}
+            ]
+        }}
+    })
+    assert response.status_code == 200
+    payload = json.loads(response.json()["result"]["content"][0]["text"])
+    assert payload["saved_as"] == "draft"
+    assert len(payload["posts"]) == 2
+    assert all(item["status"] == "draft" for item in payload["posts"])
+
+
+def test_authenticated_campaign_import_is_atomic_and_saves_drafts(client):
+    csrf = login(client)
+    response = client.post("/api/marketing/campaigns/import", headers={"X-CSRF-Token": csrf}, json={
+        "name": "ChatGPT campaign import",
+        "description": "Campaign created with ChatGPT and reviewed before saving.",
+        "posts": [
+            {"title": "Facebook post", "caption": "A useful caption for Facebook.", "platforms": ["Facebook"]},
+            {"title": "Instagram post", "caption": "A useful caption for Instagram.", "platforms": ["Instagram"]}
+        ]
+    })
+    assert response.status_code == 201
+    payload = response.json()
+    assert payload["saved_as"] == "draft"
+    assert len(payload["posts"]) == 2
+    assert all(post["status"] == "draft" for post in payload["posts"])

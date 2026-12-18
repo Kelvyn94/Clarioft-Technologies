@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 from app.marketing.router import router as marketing_router
+from app.marketing.mcp import router as marketing_mcp_router
 
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
@@ -34,6 +35,7 @@ app = FastAPI(
 )
 
 app.include_router(marketing_router)
+app.include_router(marketing_mcp_router, prefix="/api/marketing")
 
 allowed_origins = [
     origin.strip()
@@ -48,7 +50,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH"],
-    allow_headers=["Content-Type", "X-CSRF-Token"],
+    allow_headers=["Content-Type", "X-CSRF-Token", "Authorization", "MCP-Protocol-Version"],
 )
 
 

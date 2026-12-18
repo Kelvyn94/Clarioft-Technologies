@@ -73,6 +73,25 @@ class AuthStatus(BaseModel):
     email: str | None = None
 
 
+class CampaignBundlePost(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    caption: str = Field(min_length=1, max_length=10000)
+    platforms: list[Platform] = Field(min_length=1, max_length=4)
+
+    @field_validator("platforms")
+    @classmethod
+    def unique_platforms(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError("Each platform may only be selected once.")
+        return value
+
+
+class CampaignBundleCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=500)
+    posts: list[CampaignBundlePost] = Field(min_length=1, max_length=20)
+
+
 class CaptionGenerateRequest(BaseModel):
     brief: str = Field(min_length=10, max_length=1200)
     platforms: list[Platform] = Field(min_length=1, max_length=4)

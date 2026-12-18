@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.marketing.database import get_db
 from app.marketing.models import MarketingApproval, MarketingAuditEvent, MarketingCampaign, MarketingPost, MarketingSession
-from app.marketing.schemas import AuthStatus, CampaignCreate, CampaignOut, CaptionGenerateRequest, CaptionGenerateResponse, LoginRequest, PostCreate, PostOut, PostUpdate
+from app.marketing.schemas import AuthStatus, CampaignBundleCreate, CampaignCreate, CampaignOut, CaptionGenerateRequest, CaptionGenerateResponse, LoginRequest, PostCreate, PostOut, PostUpdate
 
 router = APIRouter(prefix="/api/marketing", tags=["Marketing Studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -135,6 +135,30 @@ def create_campaign(payload: CampaignCreate, request: Request, db: DB):
     db.commit()
     db.refresh(campaign)
     return campaign
+
+
+@router.post("/campaigns/import", status_code=status.HTTP_201_CREATED)
+def import_campaign_bundle(payload: CampaignBundleCreate, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    try:
+        campaign = MarketingCampaign(name=payload.name.strip(), description=payload.description)
+        db.add(campaign)
+        db.flush()
+        created = []
+        for item in payload.posts:
+            post = MarketingPost(title=item.title.strip(), caption=item.caption, platforms=item.platforms, campaign_id=campaign.id)
+            db.add(post)
+            db.flush()
+            created.append(post)
+        _audit(db, actor.admin_email, "campaign.bundle_imported", "campaign", campaign.id, {"post_count": len(created)})
+        db.commit()
+        for post in created:
+            db.refresh(post)
+        return {"campaign_id": campaign.id, "campaign_name": campaign.name, "posts": [_post_out(post) for post in created], "saved_as": "draft"}
+    except Exception:
+        db.rollback()
+        raise
 
 
 @router.get("/posts", response_model=list[PostOut])

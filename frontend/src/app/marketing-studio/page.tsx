@@ -356,7 +356,34 @@ export default function MarketingStudioPage() {
   const selectedPreview = useMemo(() => selectedPost?.platforms[0] ?? "No channel selected", [selectedPost]);
 
   if (!hydrated) {
-    return <div className="shell"><main className="main"><div className="content"><div className="notice">Connecting to your secure Marketing Studio…</div></div></main></div>;
+    return (
+      <main className="studioLoading" role="status" aria-live="polite" aria-label="Connecting to Clarioft Marketing Studio">
+        <div className="studioLoadingGlow studioLoadingGlowOne" />
+        <div className="studioLoadingGlow studioLoadingGlowTwo" />
+        <div className="studioLoadingTop">
+          <div className="studioLoadingBrand">
+            <Image src="/brand/clarioft-mark.svg" alt="" width={34} height={42} priority />
+            <span><strong>CLARIOFT</strong><small>TECHNOLOGIES</small></span>
+          </div>
+          <span className="studioLoadingSecure"><i /> SECURE WORKSPACE</span>
+        </div>
+        <section className="studioLoadingBody">
+          <div className="studioLoadingIntro">
+            <span className="studioLoadingKicker"><i /> MARKETING STUDIO</span>
+            <h1>Preparing your <em>workspace.</em></h1>
+            <p>Securing your session and bringing your campaigns, drafts and creative assets together.</p>
+            <div className="studioLoadingProgress"><span /><span /><span /></div>
+            <div className="studioLoadingStatus"><i /><span>Connecting to your secure Marketing Studio…</span></div>
+          </div>
+          <div className="studioSkeleton" aria-hidden="true">
+            <div className="studioSkeletonHeader"><span /><span /></div>
+            <div className="studioSkeletonStats"><i /><i /><i /></div>
+            <div className="studioSkeletonGrid"><div className="studioSkeletonEditor"><i /><i /><i /><i /><i /></div><div className="studioSkeletonPreview"><i /><i /><i /></div></div>
+          </div>
+        </section>
+        <footer className="studioLoadingFooter"><span>SIMPLIFYING BUSINESS THROUGH TECHNOLOGY</span><span>YOUR WORKSPACE · YOUR CONTROL</span></footer>
+      </main>
+    );
   }
 
   if (!user?.authenticated) {

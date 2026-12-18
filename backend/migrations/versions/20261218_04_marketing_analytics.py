@@ -40,6 +40,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    connection = op.get_bind()
+    metrics_exist = connection.execute(
+        sa.text("SELECT EXISTS (SELECT 1 FROM marketing_post_metrics)")
+    ).scalar()
+    imports_exist = connection.execute(
+        sa.text("SELECT EXISTS (SELECT 1 FROM marketing_metric_imports)")
+    ).scalar()
+    if metrics_exist or imports_exist:
+        raise RuntimeError(
+            "Refusing to drop marketing analytics tables while records exist. "
+            "Export and intentionally clear analytics data before retrying downgrade."
+        )
+
     op.drop_index("ix_marketing_post_metrics_post_id", table_name="marketing_post_metrics")
     op.drop_index("ix_marketing_post_metrics_import_id", table_name="marketing_post_metrics")
     op.drop_table("marketing_post_metrics")

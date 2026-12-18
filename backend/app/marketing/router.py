@@ -1,10 +1,12 @@
+import csv
 import hashlib
 import hmac
+import io
 import os
 import secrets
 
 import httpx
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -414,3 +416,137 @@ def list_connections(request: Request, db: DB):
 def publish_post_disabled(post_id: str, request: Request, db: DB):
     _session(request, db)
     raise HTTPException(status_code=501, detail="Publishing is disabled until official platform OAuth, permissions and publishing adapters are implemented.")
+
+
+ANALYTICS_METRICS = {
+    "reach", "impressions", "views", "watch_time_seconds", "likes",
+    "comments", "shares", "saves", "clicks", "profile_visits",
+    "qualified_enquiries", "demo_bookings", "conversions",
+}
+ANALYTICS_PLATFORMS = {"Facebook", "Instagram", "LinkedIn", "TikTok"}
+ANALYTICS_CSV_COLUMNS = {"post_id", "platform", "metric_name", "metric_value", "reporting_date"}
+
+
+@router.post("/analytics/import")
+async def import_analytics_csv(request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type not in {"text/csv", "application/csv", "application/vnd.ms-excel"}:
+        raise HTTPException(status_code=415, detail="Upload a CSV file using Content-Type: text/csv.")
+    max_bytes = 5 * 1024 * 1024
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit() and int(content_length) > max_bytes:
+        raise HTTPException(status_code=413, detail="CSV must be no larger than 5 MB.")
+    chunks = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > max_bytes:
+            raise HTTPException(status_code=413, detail="CSV must be no larger than 5 MB.")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
+    if not raw:
+        raise HTTPException(status_code=413, detail="CSV must be non-empty.")
+    checksum = hashlib.sha256(raw).hexdigest()
+    from app.marketing.models import MarketingMetricImport, MarketingPostMetric
+    duplicate = db.scalar(select(MarketingMetricImport).where(MarketingMetricImport.file_checksum == checksum))
+    if duplicate:
+        raise HTTPException(status_code=409, detail="This exact CSV file has already been imported.")
+    try:
+        decoded = raw.decode("utf-8-sig")
+        reader = csv.DictReader(io.StringIO(decoded))
+        columns = set(reader.fieldnames or [])
+        if columns != ANALYTICS_CSV_COLUMNS:
+            raise HTTPException(status_code=422, detail={
+                "message": "CSV columns must match the aggregate analytics format exactly. Customer-level or unknown fields are not accepted.",
+                "required_columns": sorted(ANALYTICS_CSV_COLUMNS),
+            })
+        rows = list(reader)
+    except UnicodeDecodeError as exc:
+        raise HTTPException(status_code=422, detail="CSV must use UTF-8 encoding.") from exc
+    if not rows:
+        raise HTTPException(status_code=422, detail="CSV contains no metric rows.")
+    if len(rows) > 5000:
+        raise HTTPException(status_code=413, detail="A single import is limited to 5,000 rows.")
+
+    batch = MarketingMetricImport(
+        source="manual_csv", file_checksum=checksum, status="processing",
+        total_rows=len(rows), accepted_rows=0, rejected_rows=0,
+        imported_by=actor.admin_email,
+    )
+    db.add(batch)
+    db.flush()
+    errors = []
+    accepted = 0
+    for line_number, row in enumerate(rows, start=2):
+        try:
+            if None in row:
+                raise ValueError("unexpected extra CSV values")
+            post_id = (row.get("post_id") or "").strip()
+            platform = (row.get("platform") or "").strip()
+            metric_name = (row.get("metric_name") or "").strip()
+            if not post_id or platform not in ANALYTICS_PLATFORMS or metric_name not in ANALYTICS_METRICS:
+                raise ValueError("invalid post, platform or metric")
+            post = db.get(MarketingPost, post_id)
+            if not post or platform not in (post.platforms or []):
+                raise ValueError("post/platform combination not found")
+            value_text = (row.get("metric_value") or "").strip()
+            if not value_text.isdigit():
+                raise ValueError("metric value must be a non-negative integer")
+            value = int(value_text)
+            if value > 2_147_483_647:
+                raise ValueError("metric value exceeds the supported range")
+            report_day = date.fromisoformat((row.get("reporting_date") or "").strip())
+            db.add(MarketingPostMetric(
+                import_id=batch.id, post_id=post_id, platform=platform,
+                metric_name=metric_name, metric_value=value,
+                reporting_date=datetime.combine(report_day, time.min, tzinfo=timezone.utc),
+                source="manual_csv",
+            ))
+            accepted += 1
+        except (ValueError, TypeError):
+            errors.append({"row": line_number, "reason": "Invalid metric row or unknown post/platform."})
+    batch.accepted_rows = accepted
+    batch.rejected_rows = len(errors)
+    batch.status = "completed" if not errors else ("partial" if accepted else "rejected")
+    _audit(db, actor.admin_email, "analytics.imported", "analytics_import", batch.id, {
+        "source": "manual_csv", "total_rows": len(rows),
+        "accepted_rows": accepted, "rejected_rows": len(errors),
+    })
+    db.commit()
+    return {
+        "import_id": batch.id, "status": batch.status,
+        "total_rows": batch.total_rows, "accepted_rows": accepted,
+        "rejected_rows": len(errors), "errors": errors,
+        "stored_fields": sorted(ANALYTICS_CSV_COLUMNS),
+        "privacy": "Only aggregate post metrics are stored; row contents and customer-level identifiers are not retained.",
+    }
+
+
+@router.get("/analytics/summary")
+def analytics_summary(request: Request, db: DB):
+    _session(request, db)
+    from sqlalchemy import func
+    from app.marketing.models import MarketingPostMetric
+    rows = db.execute(
+        select(
+            MarketingPostMetric.platform,
+            MarketingPostMetric.metric_name,
+            MarketingPostMetric.reporting_date,
+            func.sum(MarketingPostMetric.metric_value).label("total"),
+        ).group_by(
+            MarketingPostMetric.platform,
+            MarketingPostMetric.metric_name,
+            MarketingPostMetric.reporting_date,
+        ).order_by(
+            MarketingPostMetric.reporting_date.desc(),
+            MarketingPostMetric.platform,
+            MarketingPostMetric.metric_name,
+        )
+    ).all()
+    return [
+        {"platform": platform, "metric": metric_name,
+         "reporting_date": reporting_date.date().isoformat(), "total": total}
+        for platform, metric_name, reporting_date, total in rows
+    ]

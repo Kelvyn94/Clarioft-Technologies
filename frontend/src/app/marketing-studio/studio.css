@@ -37,3 +37,8 @@
 @media(max-width:900px){.loginShell{grid-template-columns:minmax(310px,.85fr) minmax(390px,1.15fr)}.loginStory{padding-inline:30px}.loginStory h1{font-size:48px;letter-spacing:-2.7px}.loginMain{padding-inline:34px}.loginTopline,.loginBottomNote{left:34px;right:34px}}
 @media(max-width:700px){.loginShell{grid-template-columns:1fr}.loginStory{min-height:300px;padding:24px 25px 22px}.loginStoryContent{padding:45px 0 35px}.loginStory h1{font-size:42px;margin:18px 0 12px}.loginStoryContent>p{font-size:11px}.loginFeatureList{display:none}.loginStoryFooter{font-size:7px;padding-top:13px}.loginMain{min-height:570px;padding:70px 24px 64px}.loginTopline{top:25px;left:24px;right:24px}.loginCard{margin:20px auto 35px}.loginBottomNote{bottom:20px;left:24px;right:24px}.loginCardIcon{margin-bottom:20px}}
 @media(prefers-reduced-motion:reduce){.loginShell *{transition:none!important}}
+
+/* Use the official Clarioft three-bar brand mark throughout Marketing Studio. */
+.loginBrandMark,.brandMark{display:block;object-fit:contain;border:0;background:transparent;box-shadow:none;padding:0;border-radius:0}
+.visualMark{display:block;object-fit:contain;border:0;background:transparent;border-radius:0;padding:0}
+.avatar,.socialAvatar{object-fit:contain;padding:0;border:0;background:transparent;border-radius:0}

@@ -1,5 +1,6 @@
 'use client';
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Platform = "Facebook" | "Instagram" | "LinkedIn" | "TikTok";
@@ -287,7 +288,7 @@ export default function MarketingStudioPage() {
       <main className="loginShell">
         <section className="loginStory" aria-label="Clarioft Marketing Studio">
           <div className="loginBrand">
-            <span className="loginBrandMark">C</span>
+            <Image className="loginBrandMark" src="/brand/clarioft-mark.svg" alt="Clarioft Technologies logo" width={43} height={43} priority />
             <span><strong>CLARIOFT</strong><small>TECHNOLOGIES</small></span>
           </div>
           <div className="loginStoryContent">
@@ -330,7 +331,7 @@ export default function MarketingStudioPage() {
   return (
     <div className="shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brandMark">C</span><span><strong>CLARIOFT</strong><small>MARKETING STUDIO</small></span></div>
+        <div className="brand"><Image className="brandMark" src="/brand/clarioft-mark.svg" alt="Clarioft Technologies logo" width={39} height={39} /><span><strong>CLARIOFT</strong><small>MARKETING STUDIO</small></span></div>
         <div className="workspaceLabel">WORKSPACE</div>
         <nav className="sideNav" aria-label="Marketing workspace">
           <a className="activeNav" href="#overview"><span>▦</span> Overview</a>
@@ -345,7 +346,7 @@ export default function MarketingStudioPage() {
       <main className="main" id="overview">
         <header className="topbar">
           <div><span className="breadcrumb">Clarioft / Workspace /</span><strong>Marketing Studio</strong></div>
-          <div className="topbarRight"><span className="modePill">DATABASE SYNC</span><button className="secondaryButton" onClick={signOut} disabled={busy}>Sign out</button><span className="avatar">C</span></div>
+          <div className="topbarRight"><span className="modePill">DATABASE SYNC</span><button className="secondaryButton" onClick={signOut} disabled={busy}>Sign out</button><Image className="avatar" src="/brand/clarioft-mark.svg" alt="Clarioft" width={33} height={33} /></div>
         </header>
 
         <div className="content">
@@ -384,9 +385,9 @@ export default function MarketingStudioPage() {
               <div className="previewPanel">
                 <div className="panelHeading"><div><span className="eyebrow">LIVE PREVIEW</span><h2>Social post</h2></div><span className="previewDots">•••</span></div>
                 <div className="socialCard">
-                  <div className="socialHeader"><span className="socialAvatar">C</span><div><strong>Clarioft Technologies</strong><small>Preview · {selectedPreview}</small></div><span className="previewDots">•••</span></div>
+                  <div className="socialHeader"><Image className="socialAvatar" src="/brand/clarioft-mark.svg" alt="Clarioft" width={31} height={31} /><div><strong>Clarioft Technologies</strong><small>Preview · {selectedPreview}</small></div><span className="previewDots">•••</span></div>
                   <p className="previewCaption">{selectedPost?.caption || "Your post caption will appear here as you write it."}</p>
-                  <div className="previewVisual"><span className="visualMark">C</span><strong>SIMPLIFYING BUSINESS<br />THROUGH TECHNOLOGY</strong><small>Practical systems. Clearer workflows.</small></div>
+                  <div className="previewVisual"><Image className="visualMark" src="/brand/clarioft-mark.svg" alt="Clarioft Technologies" width={38} height={38} /><strong>SIMPLIFYING BUSINESS<br />THROUGH TECHNOLOGY</strong><small>Practical systems. Clearer workflows.</small></div>
                   <div className="socialActions"><span>♡ Like</span><span>◯ Comment</span><span>↗ Share</span></div>
                 </div>
                 <p className="previewFootnote">Illustrative preview only. Final appearance varies by platform.</p>

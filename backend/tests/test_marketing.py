@@ -668,3 +668,88 @@ def test_mcp_analytics_summary_returns_empty_verified_data_not_estimates(client,
     assert payload["returned_groups"] == 0
     assert payload["rows"] == []
     assert "not estimates" in payload["note"]
+
+
+def test_ai_assistant_requires_authentication(client):
+    response = client.post(
+        "/api/marketing/ai/assistant",
+        json={"prompt": "Plan a useful campaign for retail businesses", "task": "strategy"},
+    )
+    assert response.status_code == 401
+
+
+def test_ai_assistant_requires_csrf(client):
+    login(client)
+    response = client.post(
+        "/api/marketing/ai/assistant",
+        json={"prompt": "Plan a useful campaign for retail businesses", "task": "strategy"},
+    )
+    assert response.status_code == 403
+
+
+def test_ai_assistant_reports_missing_claude_configuration(client, monkeypatch):
+    csrf = login(client)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("MARKETING_ANTHROPIC_MODEL", raising=False)
+    response = client.post(
+        "/api/marketing/ai/assistant",
+        headers={"X-CSRF-Token": csrf},
+        json={"prompt": "Plan a useful campaign for retail businesses", "task": "strategy"},
+    )
+    assert response.status_code == 503
+    assert "ANTHROPIC_API_KEY" in response.json()["detail"]
+
+
+def test_ai_assistant_uses_claude_and_returns_reviewable_proposal(client, monkeypatch):
+    from types import SimpleNamespace
+
+    csrf = login(client)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("MARKETING_ANTHROPIC_MODEL", "claude-test-model")
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-mcp-token-with-sufficient-length-123456")
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"content": [{"type": "text", "text": "A practical campaign proposal."}]}
+
+    def fake_post(url, **kwargs):
+        captured["url"] = url
+        captured["payload"] = kwargs["json"]
+        captured["headers"] = kwargs["headers"]
+        return FakeResponse()
+
+    monkeypatch.setattr("app.marketing.router.httpx.post", fake_post)
+    response = client.post(
+        "/api/marketing/ai/assistant",
+        headers={"X-CSRF-Token": csrf},
+        json={"prompt": "Plan a useful campaign for retail businesses", "task": "strategy"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["answer"] == "A practical campaign proposal."
+    assert body["model"] == "claude-test-model"
+    assert body["requires_approval"] is True
+    assert captured["url"] == "https://api.anthropic.com/v1/messages"
+    assert captured["headers"]["x-api-key"] == "test-key-not-real"
+    assert captured["headers"]["anthropic-beta"] == "mcp-client-2025-11-20"
+    assert captured["payload"]["mcp_servers"][0]["authorization_token"] == "test-mcp-token-with-sufficient-length-123456"
+    enabled_tools = captured["payload"]["tools"][0]["configs"]
+    assert "get_analytics_summary" in enabled_tools
+    assert "create_campaign" not in enabled_tools
+    assert "recent_posts" in captured["payload"]["messages"][0]["content"]
+
+
+def test_social_connections_report_platforms_without_enabling_publishing(client):
+    login(client)
+    response = client.get("/api/marketing/connections")
+    assert response.status_code == 200
+    body = response.json()
+    assert {provider["platform"] for provider in body["providers"]} == {
+        "Facebook", "Instagram", "LinkedIn", "TikTok"
+    }
+    assert body["publishing_enabled"] is False
+    assert all(provider["connect_enabled"] is False for provider in body["providers"])

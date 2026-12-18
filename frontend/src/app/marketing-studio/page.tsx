@@ -37,6 +37,9 @@ type CampaignTemplate = { id: string; name: string; sector: string; target_audie
 type CampaignSummary = { id: string; name: string; sector: string | null; target_audience: string | null; description: string | null; status: string };
 type AnalyticsReadiness = { enabled: boolean; storage_ready: boolean; missing_storage_objects?: string[]; source_connections: string[]; message: string; supported_metrics: string[]; required_dimensions: string[] };
 type AnalyticsSummaryRow = { platform: Platform; metric: string; reporting_date: string; total: number };
+type AssistantTask = "general" | "strategy" | "campaign" | "content" | "analysis";
+type SocialProvider = { platform: Platform; oauth_configured: boolean; connection_count: number; connect_enabled: boolean; status: string; required_environment: string[] };
+type SocialConnections = { enabled: boolean; providers: SocialProvider[]; connections: Array<{ id: string; platform: Platform; account_name: string | null; status: string; scopes: string[] }>; publishing_enabled: boolean; message: string };
 
 const platforms: Platform[] = ["Facebook", "Instagram", "LinkedIn", "TikTok"];
 
@@ -100,6 +103,15 @@ export default function MarketingStudioPage() {
   const [analyticsFile, setAnalyticsFile] = useState<File | null>(null);
   const [analyticsImportBusy, setAnalyticsImportBusy] = useState(false);
   const [analyticsImportMessage, setAnalyticsImportMessage] = useState("");
+  const [assistantPrompt, setAssistantPrompt] = useState("");
+  const [assistantTask, setAssistantTask] = useState<AssistantTask>("strategy");
+  const [assistantAnswer, setAssistantAnswer] = useState("");
+  const [assistantModel, setAssistantModel] = useState("");
+  const [assistantMcpConnected, setAssistantMcpConnected] = useState(false);
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantError, setAssistantError] = useState("");
+  const [socialConnections, setSocialConnections] = useState<SocialConnections | null>(null);
+  const [aiReadiness, setAiReadiness] = useState<{ claude_configured: boolean; mcp_configured: boolean; ollama_configured: boolean; model: string | null; message: string } | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [selectedPost, setSelectedPost] = useState<StudioPost | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -121,13 +133,17 @@ export default function MarketingStudioPage() {
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
     setUser(auth);
-    const [rows, campaignRows, templateRows, analytics] = await Promise.all([
+    const [rows, campaignRows, templateRows, analytics, connections, aiStatus] = await Promise.all([
       api<ApiPost[]>("/posts"),
       api<CampaignSummary[]>("/campaigns"),
       api<CampaignTemplate[]>("/campaign-templates"),
       api<AnalyticsReadiness>("/analytics/status"),
+      api<SocialConnections>("/connections"),
+      api<typeof aiReadiness>("/ai/status"),
     ]);
     setAnalyticsReadiness(analytics);
+    setSocialConnections(connections);
+    setAiReadiness(aiStatus);
     setCampaigns(campaignRows);
     setCampaignTemplates(templateRows);
     const mapped = rows.map(fromApi);
@@ -147,16 +163,20 @@ export default function MarketingStudioPage() {
       .then(async (auth) => {
         if (!active) return;
         setUser(auth);
-        const [rows, campaignRows, templateRows, analytics] = await Promise.all([
+        const [rows, campaignRows, templateRows, analytics, connections, aiStatus] = await Promise.all([
           api<ApiPost[]>("/posts"),
           api<CampaignSummary[]>("/campaigns"),
           api<CampaignTemplate[]>("/campaign-templates"),
           api<AnalyticsReadiness>("/analytics/status"),
+          api<SocialConnections>("/connections"),
+          api<typeof aiReadiness>("/ai/status"),
         ]);
         if (!active) return;
         setCampaigns(campaignRows);
         setCampaignTemplates(templateRows);
         setAnalyticsReadiness(analytics);
+        setSocialConnections(connections);
+        setAiReadiness(aiStatus);
         const mapped = rows.map(fromApi);
         setPosts(mapped);
         setSelectedId(mapped[0]?.id ?? "");
@@ -410,6 +430,51 @@ export default function MarketingStudioPage() {
     finally { setBusy(false); }
   }
 
+  async function askMarketingAssistant() {
+    if (assistantPrompt.trim().length < 8) {
+      setAssistantError("Give the assistant a little more detail (at least 8 characters).");
+      return;
+    }
+    setAssistantBusy(true);
+    setAssistantError("");
+    setAssistantAnswer("");
+    try {
+      const result = await api<{ answer: string; model: string; mcp_connected: boolean; mcp_tools_used: string[]; context: { campaigns_included: number; posts_included: number; metric_groups_included: number }; requires_approval: boolean }>("/ai/assistant", {
+        method: "POST",
+        body: JSON.stringify({
+          prompt: assistantPrompt.trim(),
+          task: assistantTask,
+          campaign_id: selectedPost?.campaignId ?? null,
+          post_id: selectedPost?.id && !selectedPost.id.startsWith("new-") ? selectedPost.id : null,
+        }),
+      });
+      setAssistantAnswer(result.answer);
+      setAssistantModel(result.model);
+      setAssistantMcpConnected(result.mcp_connected);
+      setNotice("AI proposal ready. Review it before using any of its recommendations.");
+    } catch (err) {
+      setAssistantError(err instanceof Error ? err.message : "The AI assistant could not complete this request.");
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+
+  function useAssistantAnswerAsCaption() {
+    if (!assistantAnswer.trim()) return;
+    if (assistantTask !== "content") {
+      setAssistantError("Only a content-generation response can be inserted into a post caption. Use the copy action for strategy and analysis.");
+      return;
+    }
+    if (!selectedPost) {
+      createDraft();
+      setNotice("Create a post draft, then apply the assistant's content.");
+      return;
+    }
+    updateSelected({ caption: assistantAnswer.trim().slice(0, 10000) });
+    document.getElementById("editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    setNotice("AI response copied into the selected draft locally. Save and review it before approval.");
+  }
+
   async function importAnalyticsCsv() {
     if (!analyticsFile || !analyticsReadiness?.storage_ready) return;
     setAnalyticsImportBusy(true);
@@ -549,10 +614,10 @@ export default function MarketingStudioPage() {
         <div className="workspaceLabel">WORKSPACE</div>
         <nav className="sideNav" aria-label="Marketing workspace">
           <a className="activeNav" href="#overview"><span>▦</span> Overview</a>
-          <a href="#editor"><span>✎</span> Content studio</a>
+          <a href="#ai-assistant"><span>✦</span> AI Assistant</a>\n          <a href="#editor"><span>✎</span> Content studio</a>
           <a href="#library"><span>▤</span> Content library</a>
           <a href="#analytics"><span>⌁</span> Performance</a>
-          <a href="#channels"><span>◎</span> Social channels</a>
+          <a href="#social-connections"><span>◎</span> Social channels</a>
           <a href="#workflow"><span>◷</span> Publishing activity</a>
         </nav>
         <div className="sidebarBottom"><span className="secureDot" /><div><strong>Private workspace</strong><small>Signed in as {user.email}</small></div></div>
@@ -578,6 +643,26 @@ export default function MarketingStudioPage() {
             <article><span className="statIcon">✎</span><div><small>DRAFTS</small><strong>{draftCount.toString().padStart(2, "0")}</strong><span>Awaiting review</span></div></article>
             <article><span className="statIcon">✓</span><div><small>APPROVED</small><strong>{approvedCount.toString().padStart(2, "0")}</strong><span>Revision approved</span></div></article>
             <article><span className="statIcon">◎</span><div><small>CONNECTED CHANNELS</small><strong>00</strong><span>OAuth not configured</span></div></article>
+          </section>
+
+          <section className="assistantPanel" id="ai-assistant">
+            <div className="assistantHeader">
+              <div><span className="eyebrow">CLAUDE-POWERED WORKSPACE</span><h2>AI Marketing Assistant</h2><p>Give Claude a task. It receives relevant campaign, content and imported analytics context from this workspace.</p></div>
+              <span className="assistantStatus">{aiReadiness?.claude_configured && aiReadiness?.mcp_configured ? "CLAUDE + MCP READY" : "SETUP REQUIRED · APPROVAL ON"}</span>
+            </div>
+            <div className="assistantControls">
+              <label className="fieldLabel">WHAT SHOULD AI WORK ON?
+                <select value={assistantTask} onChange={(event) => setAssistantTask(event.target.value as AssistantTask)}>
+                  <option value="strategy">Marketing strategy</option><option value="campaign">Build a campaign plan</option><option value="content">Create social content</option><option value="analysis">Analyse performance</option><option value="general">Ask a marketing question</option>
+                </select>
+              </label>
+              <label className="fieldLabel">YOUR INSTRUCTION
+                <textarea rows={4} value={assistantPrompt} onChange={(event) => setAssistantPrompt(event.target.value)} placeholder="Example: Plan a 7-day campaign to get qualified demo enquiries from independent retail shops in Kiambu for Clarioft Retail ERP. Keep the claims factual and include Facebook, LinkedIn and TikTok variations." />
+              </label>
+              <div className="assistantActions"><span>{aiReadiness?.message ?? "Checking AI configuration…"} Context includes recent campaigns, posts and imported metrics. No records are changed automatically.</span><button className="primaryButton" type="button" onClick={askMarketingAssistant} disabled={assistantBusy || assistantPrompt.trim().length < 8}>{assistantBusy ? "Thinking…" : "Ask Claude →"}</button></div>
+              {assistantError && <p className="assistantError" role="alert">{assistantError}</p>}
+              {assistantAnswer && <div className="assistantResponse"><div className="assistantResponseHeading"><strong>Assistant proposal</strong><small>{assistantModel} · {assistantMcpConnected ? "MCP connected" : "MCP not confirmed"} · Review required</small></div><pre>{assistantAnswer}</pre><div className="assistantActions"><span>Nothing has been published or saved as an approved post. {aiReadiness?.model ?? "Claude model not configured"}.</span><button className="secondaryButton" type="button" onClick={useAssistantAnswerAsCaption} disabled={!selectedPost || assistantTask !== "content"}>Use response in selected post</button><button className="textButton" type="button" onClick={() => navigator.clipboard?.writeText(assistantAnswer)}>Copy response</button></div></div>}
+            </div>
           </section>
 
           <section className="importPanel">
@@ -646,6 +731,14 @@ export default function MarketingStudioPage() {
               </div>
               <div className="workflowPanel" id="workflow"><span className="eyebrow">PUBLISHING SAFEGUARD</span><h3>Nothing goes live without you.</h3><p>Social publishing remains switched off until official account authorization, backend token protection and server-side approval checks are in place.</p><div className="disabledPublish"><span>↗</span> Publishing not connected</div></div>
             </aside>
+          </section>
+
+          <section className="libraryPanel socialConnectionsPanel" id="social-connections">
+            <div className="panelHeading"><div><span className="eyebrow">OFFICIAL PLATFORM AUTHORISATION</span><h2>Social account connections</h2><p>Connect business-owned accounts through each platform's official developer authorisation. This status panel does not accept passwords or access tokens.</p></div><span className="draftBadge">PUBLISHING OFF</span></div>
+            <div className="socialProviderGrid">
+              {(socialConnections?.providers ?? platforms.map((platform) => ({ platform, oauth_configured: false, connection_count: 0, connect_enabled: false, status: "checking", required_environment: [] }))).map((provider) => <article className="socialProviderCard" key={provider.platform}><div className="socialProviderTop"><strong>{provider.platform}</strong><span>{provider.connection_count ? provider.connection_count + " linked" : "Not connected"}</span></div><p>{provider.oauth_configured ? "Developer app credentials detected. OAuth flow still needs implementation and provider review." : "Developer app credentials and callback setup are still required."}</p><small>{provider.status === "ready_for_oauth_implementation" ? "Configuration detected · Connection flow pending" : "Setup required · Connection unavailable"}</small><button className="secondaryButton" type="button" disabled>Connect account (not enabled)</button></article>)}
+            </div>
+            <p className="previewFootnote">{socialConnections?.message ?? "Checking platform connection status…"}</p>
           </section>
 
           <section className="libraryPanel analyticsPanel" id="analytics">

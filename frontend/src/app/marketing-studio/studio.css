@@ -176,3 +176,32 @@
 .analyticsTable td:last-child,.analyticsTable th:last-child{text-align:right;font-variant-numeric:tabular-nums}
 .analyticsEmpty{margin:0;padding:15px;font-size:9px;line-height:1.6;color:#82938f}
 @media(max-width:560px){.analyticsImportControls{align-items:stretch;flex-direction:column}.analyticsImportControls input[type=file]{width:100%}.analyticsTable th,.analyticsTable td{padding:8px 6px;font-size:8px}.analyticsTableHeading{align-items:flex-start;flex-direction:column}}
+
+/* Claude Marketing Assistant */
+.assistantPanel{margin:18px 0;padding:22px;border:1px solid #dcebe6;border-radius:14px;background:linear-gradient(135deg,#f7fbfa 0%,#fff 70%);box-shadow:0 8px 28px #173d3510}
+.assistantHeader{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;margin-bottom:16px}
+.assistantHeader h2{margin:5px 0;color:#173c3b;font-size:20px}
+.assistantHeader p{margin:5px 0 0;max-width:720px;color:#748985;font-size:12px;line-height:1.6}
+.assistantStatus{flex:none;padding:7px 10px;border:1px solid #cfe4dc;border-radius:20px;color:#087f75;font-size:9px;font-weight:800;letter-spacing:.5px}
+.assistantControls{display:grid;gap:12px}
+.assistantControls .fieldLabel textarea{width:100%;min-height:105px;resize:vertical}
+.assistantActions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.assistantActions>span{max-width:640px;color:#82938f;font-size:10px;line-height:1.6}
+.assistantError{margin:0;padding:10px;border-radius:8px;background:#fff2ef;color:#a33c2d;font-size:11px}
+.assistantResponse{margin-top:8px;padding:16px;border:1px solid #dcebe6;border-radius:10px;background:#fff}
+.assistantResponseHeading{display:flex;justify-content:space-between;gap:12px;color:#31515a;font-size:12px}
+.assistantResponseHeading small{color:#82938f;font-size:10px}
+.assistantResponse pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0;color:#334c49;font:12px/1.75 inherit}
+@media(max-width:650px){.assistantPanel{padding:14px}.assistantHeader{flex-direction:column}.assistantActions{align-items:stretch;flex-direction:column}.assistantActions button{width:100%}}
+
+/* Social account integration readiness */
+.socialConnectionsPanel{margin-top:18px}
+.socialProviderGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+.socialProviderCard{display:flex;flex-direction:column;align-items:flex-start;gap:9px;min-width:0;padding:13px;border:1px solid #e5eeeb;border-radius:10px;background:#fbfdfc}
+.socialProviderTop{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%}
+.socialProviderTop strong{font-size:12px;color:#31515a}
+.socialProviderTop span,.socialProviderCard small{font-size:9px;color:#087f75}
+.socialProviderCard p{min-height:48px;margin:0;color:#82938f;font-size:10px;line-height:1.55}
+.socialProviderCard button{width:100%;margin-top:auto}
+@media(max-width:900px){.socialProviderGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.socialProviderGrid{grid-template-columns:1fr}.socialProviderCard p{min-height:0}}

@@ -328,12 +328,143 @@ def remove_media(post_id: str, asset_id: str, request: Request, db: DB):
 @router.get("/ai/status")
 def ai_status(request: Request, db: DB):
     _session(request, db)
-    model = os.getenv("MARKETING_OLLAMA_MODEL", "").strip()
+    ollama_model = os.getenv("MARKETING_OLLAMA_MODEL", "").strip()
+    claude_model = os.getenv("MARKETING_ANTHROPIC_MODEL", "").strip()
+    claude_configured = bool(os.getenv("ANTHROPIC_API_KEY", "").strip() and claude_model)
+    mcp_configured = bool(os.getenv("MARKETING_MCP_TOKEN", "").strip() and os.getenv("MARKETING_MCP_URL", "https://clarioft-marketing-api.onrender.com/api/marketing/mcp").strip().startswith("https://"))
     return {
-        "configured": bool(model),
-        "provider": "Ollama (local)",
-        "model": model or None,
-        "message": "Local model configured." if model else "No local model is installed/configured yet.",
+        "configured": claude_configured,
+        "provider": "Anthropic Claude" if claude_configured else "Ollama (local)",
+        "model": claude_model or None,
+        "claude_configured": claude_configured,
+        "mcp_configured": mcp_configured,
+        "ollama_configured": bool(ollama_model),
+        "ollama_model": ollama_model or None,
+        "message": (
+            "Claude and read-only Marketing MCP are configured." if claude_configured and mcp_configured
+            else "Claude credentials/model and read-only MCP token must be configured in the backend environment."
+        ),
+    }
+
+
+@router.post("/ai/assistant")
+async def ai_assistant(request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    try:
+        payload = await request.json()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Send a valid JSON request.")
+    prompt = str(payload.get("prompt", "")).strip()
+    if not 8 <= len(prompt) <= 6000:
+        raise HTTPException(status_code=422, detail="Your instruction must contain 8 to 6,000 characters.")
+    task = str(payload.get("task", "general"))
+    if task not in {"general", "strategy", "campaign", "content", "analysis"}:
+        raise HTTPException(status_code=422, detail="Unsupported assistant task.")
+
+    campaigns = db.scalars(select(MarketingCampaign).order_by(MarketingCampaign.updated_at.desc()).limit(20)).all()
+    posts = db.scalars(select(MarketingPost).order_by(MarketingPost.updated_at.desc()).limit(30)).all()
+    from app.marketing.models import MarketingPostMetric
+    from sqlalchemy import func
+    metric_rows = db.execute(
+        select(MarketingPostMetric.platform, MarketingPostMetric.metric_name,
+               func.sum(MarketingPostMetric.metric_value), MarketingPostMetric.reporting_date)
+        .group_by(MarketingPostMetric.platform, MarketingPostMetric.metric_name, MarketingPostMetric.reporting_date)
+        .order_by(MarketingPostMetric.reporting_date.desc()).limit(40)
+    ).all()
+    context = {
+        "brand": "Clarioft Technologies",
+        "tagline": "Simplifying Business Through Technology",
+        "market": "Kenyan SMEs; initial focus wholesale and retail in Kiambu County",
+        "campaigns": [{"id": c.id, "name": c.name, "description": decode_campaign_description(c.description), "status": c.status} for c in campaigns],
+        "recent_posts": [{"id": p.id, "campaign_id": p.campaign_id, "title": p.title, "caption": p.caption[:1200], "platforms": p.platforms, "status": p.status, "revision": p.revision} for p in posts],
+        "imported_aggregate_metrics": [{"platform": r[0], "metric": r[1], "total": r[2], "reporting_date": r[3].date().isoformat()} for r in metric_rows],
+        "selected_campaign_id": payload.get("campaign_id"),
+        "selected_post_id": payload.get("post_id"),
+    }
+    system = (
+        "You are Clarioft Technologies' practical marketing strategist and production assistant. "
+        "Use the supplied workspace context. Prioritise qualified enquiries, booked demonstrations and customers, not vanity metrics. "
+        "Never invent product capabilities, prices, customers, testimonials, statistics or analytics. "
+        "Clearly label assumptions and missing data. Use Kenyan English and KES where relevant. "
+        "Provide actionable, concise outputs. Do not publish, contact people, spend money or change records. "
+        "All output is a proposal requiring human review and approval. "
+        "For campaign tasks provide objective, target audience, pain points, offer, channel strategy, content schedule, CTA and measurement plan. "
+        "For content tasks provide platform-specific draft copy and creative direction."
+    )
+    user_message = "Task: " + task + "\nWorkspace context (JSON):\n" + __import__("json").dumps(context, ensure_ascii=False, default=str) + "\n\nUser instruction:\n" + prompt
+    api_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
+    model = os.getenv("MARKETING_ANTHROPIC_MODEL", "").strip()
+    mcp_token = os.getenv("MARKETING_MCP_TOKEN", "").strip()
+    mcp_url = os.getenv("MARKETING_MCP_URL", "https://clarioft-marketing-api.onrender.com/api/marketing/mcp").strip()
+    if not api_key or not model or not mcp_token:
+        raise HTTPException(status_code=503, detail="Claude is not fully configured. Add ANTHROPIC_API_KEY and MARKETING_ANTHROPIC_MODEL to Render; the deployed Marketing MCP bearer token is also required. No key is stored in the browser.")
+    if not mcp_url.startswith("https://"):
+        raise HTTPException(status_code=503, detail="MARKETING_MCP_URL must use HTTPS.")
+    try:
+        response = httpx.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "anthropic-beta": "mcp-client-2025-11-20",
+                "content-type": "application/json",
+            },
+            json={
+                "model": model,
+                "max_tokens": 3000,
+                "system": system + " You can use read-only Clarioft Marketing MCP tools to verify brand assets, campaigns, drafts and imported analytics. Only the explicitly enabled read-only tools are available. Do not attempt publishing, account changes or record writes.",
+                "messages": [{"role": "user", "content": user_message}],
+                "mcp_servers": [{
+                    "type": "url",
+                    "url": mcp_url,
+                    "name": "clarioft-marketing",
+                    "authorization_token": mcp_token,
+                }],
+                "tools": [{
+                    "type": "mcp_toolset",
+                    "mcp_server_name": "clarioft-marketing",
+                    "default_config": {"enabled": False, "defer_loading": True},
+                    "configs": {
+                        "get_brand_identity": {"enabled": True},
+                        "get_brand_assets": {"enabled": True},
+                        "list_campaigns": {"enabled": True},
+                        "list_sector_campaign_templates": {"enabled": True},
+                        "get_analytics_readiness": {"enabled": True},
+                        "get_analytics_summary": {"enabled": True},
+                        "list_posts": {"enabled": True},
+                    },
+                }],
+            },
+            timeout=90.0,
+        )
+        response.raise_for_status()
+        body = response.json()
+        answer = "\n".join(part.get("text", "") for part in body.get("content", []) if part.get("type") == "text").strip()
+    except httpx.HTTPStatusError as exc:
+        logger.warning("Claude Marketing Assistant returned HTTP %s", exc.response.status_code)
+        raise HTTPException(status_code=502, detail="Claude could not complete the request. Check the Anthropic key, model and account access.")
+    except (httpx.HTTPError, ValueError):
+        logger.exception("Claude Marketing Assistant request failed.")
+        raise HTTPException(status_code=503, detail="Claude is temporarily unavailable. Try again shortly.")
+    if not answer:
+        raise HTTPException(status_code=502, detail="Claude returned an empty response.")
+    _audit(db, actor.admin_email, "ai.assistant_used", "workspace", None, {"task": task, "model": model})
+    db.commit()
+    mcp_tools_used = sorted({
+        str(part.get("name"))
+        for part in body.get("content", [])
+        if part.get("type") == "mcp_tool_use" and part.get("name")
+    })
+    mcp_connected = bool(body.get("mcp_servers")) or bool(mcp_tools_used)
+    return {
+        "answer": answer[:16000],
+        "model": model,
+        "mcp_configured": True,
+        "mcp_tools_used": mcp_tools_used,
+        "mcp_tool_activity_verified": bool(mcp_tools_used),
+        "context": {"campaigns_included": len(campaigns), "posts_included": len(posts), "metric_groups_included": len(metric_rows)},
+        "requires_approval": True,
     }
 
 
@@ -442,7 +573,35 @@ def analytics_status(request: Request, db: DB):
 @router.get("/connections")
 def list_connections(request: Request, db: DB):
     _session(request, db)
-    return {"enabled": False, "connections": [], "message": "Official platform OAuth integrations are not enabled yet."}
+    from app.marketing.models import MarketingConnection
+    provider_config = {
+        "Facebook": ("META_CLIENT_ID", "META_CLIENT_SECRET", "META_REDIRECT_URI"),
+        "Instagram": ("META_CLIENT_ID", "META_CLIENT_SECRET", "META_REDIRECT_URI"),
+        "LinkedIn": ("LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "LINKEDIN_REDIRECT_URI"),
+        "TikTok": ("TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "TIKTOK_REDIRECT_URI"),
+    }
+    saved = db.scalars(select(MarketingConnection).order_by(MarketingConnection.platform, MarketingConnection.account_name)).all()
+    accounts = [
+        {"id": item.id, "platform": item.platform, "account_id": item.account_id,
+         "account_name": item.account_name, "scopes": item.scopes, "status": item.status,
+         "token_expires_at": item.token_expires_at}
+        for item in saved
+    ]
+    providers = []
+    for platform, keys in provider_config.items():
+        configured = all(os.getenv(key, "").strip() for key in keys)
+        providers.append({
+            "platform": platform, "oauth_configured": configured,
+            "connection_count": sum(1 for item in accounts if item["platform"] == platform and item["status"] == "connected"),
+            "connect_enabled": False,
+            "status": "ready_for_oauth_implementation" if configured else "developer_app_configuration_required",
+            "required_environment": list(keys),
+        })
+    return {
+        "enabled": False, "providers": providers, "connections": accounts,
+        "publishing_enabled": False,
+        "message": "Account status is read-only. OAuth callbacks and publishing adapters are not enabled; no social credentials are accepted in this interface.",
+    }
 
 
 @router.post("/posts/{post_id}/publish")

@@ -35,6 +35,7 @@ type StudioPost = {
 type AuthUser = { authenticated: boolean; email?: string | null };
 type CampaignTemplate = { id: string; name: string; sector: string; target_audience: string; objective: string; problem_angles: string[]; formats: string[]; platforms: Platform[] };
 type CampaignSummary = { id: string; name: string; sector: string | null; target_audience: string | null; description: string | null; status: string };
+type AnalyticsReadiness = { enabled: boolean; storage_ready: boolean; source_connections: string[]; message: string; supported_metrics: string[]; required_dimensions: string[] };
 
 const platforms: Platform[] = ["Facebook", "Instagram", "LinkedIn", "TikTok"];
 
@@ -92,6 +93,8 @@ export default function MarketingStudioPage() {
   const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
   const [campaignTemplates, setCampaignTemplates] = useState<CampaignTemplate[]>([]);
   const [sectorFilter, setSectorFilter] = useState("all");
+  const [previewPlatform, setPreviewPlatform] = useState<Platform>("Facebook");
+  const [analyticsReadiness, setAnalyticsReadiness] = useState<AnalyticsReadiness | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [selectedPost, setSelectedPost] = useState<StudioPost | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -113,11 +116,13 @@ export default function MarketingStudioPage() {
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
     setUser(auth);
-    const [rows, campaignRows, templateRows] = await Promise.all([
+    const [rows, campaignRows, templateRows, analytics] = await Promise.all([
       api<ApiPost[]>("/posts"),
       api<CampaignSummary[]>("/campaigns"),
       api<CampaignTemplate[]>("/campaign-templates"),
+      api<AnalyticsReadiness>("/analytics/status"),
     ]);
+    setAnalyticsReadiness(analytics);
     setCampaigns(campaignRows);
     setCampaignTemplates(templateRows);
     const mapped = rows.map(fromApi);
@@ -137,14 +142,16 @@ export default function MarketingStudioPage() {
       .then(async (auth) => {
         if (!active) return;
         setUser(auth);
-        const [rows, campaignRows, templateRows] = await Promise.all([
+        const [rows, campaignRows, templateRows, analytics] = await Promise.all([
           api<ApiPost[]>("/posts"),
           api<CampaignSummary[]>("/campaigns"),
           api<CampaignTemplate[]>("/campaign-templates"),
+          api<AnalyticsReadiness>("/analytics/status"),
         ]);
         if (!active) return;
         setCampaigns(campaignRows);
         setCampaignTemplates(templateRows);
+        setAnalyticsReadiness(analytics);
         const mapped = rows.map(fromApi);
         setPosts(mapped);
         setSelectedId(mapped[0]?.id ?? "");
@@ -257,6 +264,41 @@ export default function MarketingStudioPage() {
       setNotice("Saved to the Clarioft Marketing database.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save this post.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function splitIntoPlatformVariations() {
+    if (!selectedPost || selectedPost.id.startsWith("new-") || !selectedPost.campaignId || selectedPost.platforms.length < 2) {
+      setError("Save this post under a campaign and select at least two platforms before creating variations.");
+      return;
+    }
+    const existingVariations = posts.filter((post) => post.campaignId === selectedPost.campaignId && post.id !== selectedPost.id);
+    const missing = selectedPost.platforms.filter((platform) => !existingVariations.some((post) => post.platforms.includes(platform)));
+    if (!missing.length) {
+      setNotice("This campaign already has a draft variation for each selected platform.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const created = await Promise.all(missing.map((platform) => api<ApiPost>("/posts", {
+        method: "POST",
+        body: JSON.stringify({
+          title: `${selectedPost.title} — ${platform}`,
+          caption: selectedPost.caption,
+          platforms: [platform],
+          campaign_id: selectedPost.campaignId,
+        }),
+      })));
+      const mapped = created.map(fromApi);
+      setPosts((current) => [...mapped, ...current]);
+      setSelectedPost(mapped[0]);
+      setSelectedId(mapped[0].id);
+      setNotice(`Created ${mapped.length} separate platform variation draft(s). Edit each caption and creative independently.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not create platform variations.");
     } finally {
       setBusy(false);
     }
@@ -388,7 +430,9 @@ export default function MarketingStudioPage() {
     updateSelected({ platforms: next });
   }
 
-  const selectedPreview = useMemo(() => selectedPost?.platforms[0] ?? "No channel selected", [selectedPost]);
+  const selectedPreview = useMemo(() => selectedPost?.platforms.includes(previewPlatform) ? previewPlatform : selectedPost?.platforms[0] ?? "No channel selected", [selectedPost, previewPlatform]);
+  const campaignVariations = useMemo(() => selectedPost?.campaignId ? posts.filter((post) => post.campaignId === selectedPost.campaignId) : [], [posts, selectedPost]);
+  const selectedCreative = selectedPost?.mediaAssets.find((asset) => asset.preview_url && (asset.asset_type === "image" || asset.asset_type === "carousel"));
 
   if (!hydrated) {
     return (
@@ -475,6 +519,7 @@ export default function MarketingStudioPage() {
           <a className="activeNav" href="#overview"><span>▦</span> Overview</a>
           <a href="#editor"><span>✎</span> Content studio</a>
           <a href="#library"><span>▤</span> Content library</a>
+          <a href="#analytics"><span>⌁</span> Performance</a>
           <a href="#channels"><span>◎</span> Social channels</a>
           <a href="#workflow"><span>◷</span> Publishing activity</a>
         </nav>
@@ -542,10 +587,12 @@ export default function MarketingStudioPage() {
                 <div className="platforms" id="channels">
                   {platforms.map((platform) => <button type="button" key={platform} onClick={() => togglePlatform(platform)} className={selectedPost.platforms.includes(platform) ? "platformSelected" : "platformButton"} aria-pressed={selectedPost.platforms.includes(platform)}><span>{platformInitial(platform)}</span>{platform}<small>{selectedPost.platforms.includes(platform) ? "Selected" : "Select"}</small></button>)}
                 </div>
+                <div className="editorFooter"><span>One campaign can contain separately edited drafts for each channel.</span><button className="secondaryButton" type="button" onClick={splitIntoPlatformVariations} disabled={busy || selectedPost.id.startsWith("new-") || !selectedPost.campaignId || selectedPost.platforms.length < 2}>Create platform variations</button></div>
+                {campaignVariations.length > 0 && <section className="mediaWorkbench" aria-label="Campaign platform variations"><div className="mediaHeading"><div><span className="eyebrow">PARENT CAMPAIGN</span><h3>Platform variations</h3></div><span>{campaignVariations.length} drafts</span></div><div className="postList">{campaignVariations.map((variation) => <button type="button" className={variation.id === selectedPost.id ? "postRowActive" : "postRow"} key={variation.id} onClick={() => selectPost(variation.id)}><span className="postType">{variation.platforms.map(platformInitial).join("")}</span><span className="postInfo"><strong>{variation.title}</strong><small>{variation.platforms.join(", ")} · revision {variation.revision}</small></span><span className="draftStatus">{variation.status}</span></button>)}</div></section>}
                 <label className="fieldLabel">CAPTION<textarea value={selectedPost.caption} onChange={(event) => updateSelected({ caption: event.target.value })} rows={9} placeholder="Your reviewed caption will appear here..." /></label>
                 <div className="editorFooter"><span>Revision {selectedPost.revision} · changes must be saved before approval</span><button className="secondaryButton" onClick={saveSelected} disabled={busy}>{busy ? "Saving…" : "Save draft"}</button></div>
                 <section className="mediaWorkbench" aria-label="Attached media"><div className="mediaHeading"><div><span className="eyebrow">CREATIVE ASSETS</span><h3>Media linked to this post</h3></div><span>{selectedPost.mediaAssets.length} assets</span></div>
-                  {selectedPost.mediaAssets.map((asset) => <article className="mediaAssetCard" key={asset.id}>{asset.preview_url ? (asset.share_url ? <a href={asset.share_url} target="_blank" rel="noreferrer"><img src={asset.preview_url} alt={asset.title} /></a> : <img src={asset.preview_url} alt={asset.title} />) : <div className="mediaAssetIcon">{asset.asset_type === "video" ? "▶" : asset.asset_type === "carousel" ? "▤" : "▧"}</div>}<div className="mediaAssetInfo"><strong>{asset.title}</strong><small>{asset.asset_type.replace("_", " ").toUpperCase()}{asset.page_count ? ` · ${asset.page_count} pages` : ""}{asset.duration_seconds ? ` · ${asset.duration_seconds}s` : ""}{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}</small>{asset.share_url ? <a href={asset.share_url} target="_blank" rel="noreferrer">Open editable Canva design ↗</a> : <small>Standalone Canva asset · {asset.external_asset_id}</small>}</div></article>)}
+                  {selectedPost.mediaAssets.map((asset) => <article className="mediaAssetCard" key={asset.id}>{asset.preview_url ? (asset.share_url ? <a href={asset.share_url} target="_blank" rel="noreferrer"><Image src={asset.preview_url} alt={asset.title} width={160} height={120} unoptimized /></a> : <Image src={asset.preview_url} alt={asset.title} width={160} height={120} unoptimized />) : <div className="mediaAssetIcon">{asset.asset_type === "video" ? "▶" : asset.asset_type === "carousel" ? "▤" : "▧"}</div>}<div className="mediaAssetInfo"><strong>{asset.title}</strong><small>{asset.asset_type.replace("_", " ").toUpperCase()}{asset.page_count ? ` · ${asset.page_count} pages` : ""}{asset.duration_seconds ? ` · ${asset.duration_seconds}s` : ""}{asset.width && asset.height ? ` · ${asset.width}×${asset.height}` : ""}</small>{asset.share_url ? <a href={asset.share_url} target="_blank" rel="noreferrer">Open editable Canva design ↗</a> : <small>Standalone Canva asset · {asset.external_asset_id}</small>}</div></article>)}
                   {!selectedPost.mediaAssets.length && <p className="mediaEmpty">No creative assets attached yet. Add a Canva design link or a standalone Canva asset ID with its preview URL.</p>}
                   <div className="mediaAttachForm"><strong>Attach a Canva asset</strong><label>Asset type<select value={mediaType} onChange={(event) => setMediaType(event.target.value as MediaAsset["asset_type"])}><option value="image">Single image</option><option value="canva_design">Editable design</option><option value="carousel">3-slide carousel</option><option value="video">Short vertical video</option></select></label><label>Asset title<input value={mediaTitle} onChange={(event) => setMediaTitle(event.target.value)} placeholder="e.g. Retail stock control visual" /></label><label>Canva share URL (optional for standalone assets)<input type="url" value={mediaShareUrl} onChange={(event) => setMediaShareUrl(event.target.value)} placeholder="https://www.canva.com/design/..." /></label><label>Canva asset ID (for standalone media)<input value={mediaExternalAssetId} onChange={(event) => setMediaExternalAssetId(event.target.value)} placeholder="e.g. VAHeElI1KmE" /></label><label>Preview image URL (optional)<input type="url" value={mediaPreviewUrl} onChange={(event) => setMediaPreviewUrl(event.target.value)} placeholder="Canva-hosted preview URL" /></label>{mediaType === "carousel" && <label>Slide count<input type="number" min="3" max="3" value={mediaPageCount} onChange={(event) => setMediaPageCount(event.target.value)} /></label>}{mediaType === "video" && <><label>Duration in seconds<input type="number" min="1" max="3600" value={mediaDuration} onChange={(event) => setMediaDuration(event.target.value)} /></label><label>Actual video width<input type="number" min="1" value={mediaWidth} onChange={(event) => setMediaWidth(event.target.value)} placeholder="e.g. 768" /></label><label>Actual video height<input type="number" min="1" value={mediaHeight} onChange={(event) => setMediaHeight(event.target.value)} placeholder="e.g. 1344" /></label></>}<button className="secondaryButton" type="button" onClick={attachMedia} disabled={busy || !mediaTitle.trim() || (!mediaShareUrl.trim() && !mediaExternalAssetId.trim()) || (mediaType === "video" && (!mediaWidth || !mediaHeight || !mediaDuration)) || selectedPost.id.startsWith("new-")}>＋ Attach media</button></div>
                 </section>
@@ -559,13 +606,27 @@ export default function MarketingStudioPage() {
                 <div className="socialCard">
                   <div className="socialHeader"><Image className="socialAvatar" src="/brand/clarioft-mark.svg" alt="Clarioft" width={31} height={31} /><div><strong>Clarioft Technologies</strong><small>Preview · {selectedPreview}</small></div><span className="previewDots">•••</span></div>
                   <p className="previewCaption">{selectedPost?.caption || "Your post caption will appear here as you write it."}</p>
-                  <div className="previewVisual"><Image className="visualMark" src="/brand/clarioft-mark.svg" alt="Clarioft Technologies" width={38} height={38} /><strong>SIMPLIFYING BUSINESS<br />THROUGH TECHNOLOGY</strong><small>Practical systems. Clearer workflows.</small></div>
+                  <div className="platforms previewPlatformPicker" aria-label="Preview platform">{(selectedPost?.platforms ?? []).map((platform) => <button type="button" key={platform} className={selectedPreview === platform ? "platformSelected" : "platformButton"} onClick={() => setPreviewPlatform(platform)}>{platform}</button>)}</div>
+                  {selectedCreative?.preview_url ? <div className="creativePreview"><Image src={selectedCreative.preview_url} alt={selectedCreative.title} width={640} height={640} unoptimized /></div> : <div className="previewVisual"><Image className="visualMark" src="/brand/clarioft-mark.svg" alt="Clarioft Technologies" width={38} height={38} /><strong>SIMPLIFYING BUSINESS<br />THROUGH TECHNOLOGY</strong><small>Creative preview appears here when an image or carousel is attached.</small></div>}
                   <div className="socialActions"><span>♡ Like</span><span>◯ Comment</span><span>↗ Share</span></div>
                 </div>
                 <p className="previewFootnote">Illustrative preview only. Final appearance varies by platform.</p>
               </div>
               <div className="workflowPanel" id="workflow"><span className="eyebrow">PUBLISHING SAFEGUARD</span><h3>Nothing goes live without you.</h3><p>Social publishing remains switched off until official account authorization, backend token protection and server-side approval checks are in place.</p><div className="disabledPublish"><span>↗</span> Publishing not connected</div></div>
             </aside>
+          </section>
+
+          <section className="libraryPanel analyticsPanel" id="analytics">
+            <div className="panelHeading"><div><span className="eyebrow">CAMPAIGN INTELLIGENCE</span><h2>Performance & learning</h2><p>Measure meaningful outcomes across channels and improve the next campaign using verified results.</p></div><span className="draftBadge">{analyticsReadiness?.enabled ? "CONNECTED" : "NOT CONNECTED"}</span></div>
+            <div className="analyticsStatus"><div><span className="analyticsStatusDot" /><div><strong>{analyticsReadiness?.message ?? "Checking analytics readiness…"}</strong><small>{analyticsReadiness?.storage_ready ? "Analytics storage configured." : "No analytics records are stored. No figures are estimated or fabricated."}</small></div></div></div>
+            <div className="analyticsGrid">
+              <article><small>REACH & VISIBILITY</small><strong>—</strong><span>Reach · impressions · views</span></article>
+              <article><small>ENGAGEMENT</small><strong>—</strong><span>Likes · comments · shares · saves</span></article>
+              <article><small>TRAFFIC & INTENT</small><strong>—</strong><span>Clicks · profile visits · direct messages</span></article>
+              <article><small>BUSINESS OUTCOMES</small><strong>—</strong><span>Qualified enquiries · demos · conversions</span></article>
+            </div>
+            <div className="analyticsFooter"><div><strong>Ingestion dimensions prepared</strong><small>Platform · account · campaign · post · reporting date · currency</small></div><span>Manual reporting / provider API integration pending</span></div>
+            <p className="previewFootnote">Next learning loop: compare platform-specific content against reach, engagement and qualified enquiries. Treat small samples cautiously and record unavailable metrics separately from zero.</p>
           </section>
 
           <section className="libraryPanel" id="library">

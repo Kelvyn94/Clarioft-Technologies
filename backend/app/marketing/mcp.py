@@ -153,6 +153,22 @@ def list_sector_campaign_templates() -> list[dict[str, Any]]:
 
 
 @mcp.tool(
+    title="Get analytics ingestion readiness",
+    annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
+)
+def get_analytics_readiness() -> dict[str, Any]:
+    """Describe the current analytics integration readiness; never fabricate performance data."""
+    return {
+        "enabled": False,
+        "storage_ready": False,
+        "source_connections": [],
+        "message": "No platform analytics sources are connected and no performance records are stored.",
+        "supported_metrics": ["reach", "impressions", "views", "watch_time_seconds", "likes", "comments", "shares", "saves", "clicks", "profile_visits", "direct_messages", "qualified_enquiries", "demo_bookings", "conversions"],
+        "required_dimensions": ["platform", "account_id", "campaign_id", "post_id", "metric_date", "currency"],
+    }
+
+
+@mcp.tool(
     title="List marketing drafts",
     annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
 )

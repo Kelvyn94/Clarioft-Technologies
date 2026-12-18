@@ -548,3 +548,16 @@ def test_rest_campaign_sector_metadata_filter_and_templates(client):
         "retail_wholesale", "healthcare", "education", "hardware",
         "agriculture", "professional_services", "general_sme",
     }
+
+
+def test_analytics_status_is_authenticated_and_explicitly_not_connected(client):
+    assert client.get("/api/marketing/analytics/status").status_code == 401
+    login(client)
+    response = client.get("/api/marketing/analytics/status")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["enabled"] is False
+    assert payload["storage_ready"] is False
+    assert payload["source_connections"] == []
+    assert "qualified_enquiries" in payload["supported_metrics"]
+    assert "post_id" in payload["required_dimensions"]

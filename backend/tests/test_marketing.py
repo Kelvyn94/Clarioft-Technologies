@@ -627,3 +627,44 @@ def test_analytics_csv_rejects_customer_identifiers(client):
         headers={"X-CSRF-Token": csrf, "Content-Type": "text/csv"},
     )
     assert response.status_code == 422
+
+
+def test_mcp_analytics_readiness_reports_real_storage_without_connecting_sources(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {
+        "Authorization": "Bearer test-secret-token-long-enough-0123456789",
+        "Accept": "application/json, text/event-stream",
+    }
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 61, "method": "tools/call",
+        "params": {"name": "get_analytics_readiness", "arguments": {}},
+    })
+    assert response.status_code == 200
+    payload = json.loads(response.json()["result"]["content"][0]["text"])
+    assert payload["storage_ready"] is True
+    assert payload["missing_storage_objects"] == []
+    assert payload["manual_csv_import_enabled"] is True
+    assert payload["automatic_collection_enabled"] is False
+    assert payload["source_connections"] == []
+    assert payload["import_count"] == 0
+    assert payload["metric_record_count"] == 0
+
+
+def test_mcp_analytics_summary_returns_empty_verified_data_not_estimates(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {
+        "Authorization": "Bearer test-secret-token-long-enough-0123456789",
+        "Accept": "application/json, text/event-stream",
+    }
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 62, "method": "tools/call",
+        "params": {"name": "get_analytics_summary", "arguments": {
+            "platform": "Facebook", "metric_name": "reach", "limit": 25,
+        }},
+    })
+    assert response.status_code == 200
+    payload = json.loads(response.json()["result"]["content"][0]["text"])
+    assert payload["filters"] == {"platform": "Facebook", "metric_name": "reach"}
+    assert payload["returned_groups"] == 0
+    assert payload["rows"] == []
+    assert "not estimates" in payload["note"]

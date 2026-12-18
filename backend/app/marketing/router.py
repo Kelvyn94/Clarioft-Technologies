@@ -243,16 +243,28 @@ def attach_media(post_id: str, payload: MediaAssetCreate, request: Request, db: 
     if not post:
         raise HTTPException(status_code=404, detail="Post not found.")
     try:
-        share_url = validate_canva_url(payload.share_url, required=True)
+        share_url = validate_canva_url(payload.share_url, required=False)
         preview_url = validate_canva_preview_url(payload.preview_url)
+        if not share_url and not payload.external_asset_id:
+            raise ValueError("Provide a Canva share URL or a Canva asset ID.")
+        if payload.external_asset_id and not payload.external_asset_id.strip():
+            raise ValueError("Canva asset ID cannot be blank.")
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if payload.asset_type == "carousel" and payload.page_count != 3:
         raise HTTPException(status_code=422, detail="Carousel assets must declare exactly three pages for this workflow.")
     if len(str(payload.metadata).encode("utf-8")) > 10000:
         raise HTTPException(status_code=422, detail="Media metadata is too large.")
-    if payload.asset_type == "video" and payload.metadata.get("aspect_ratio") not in {"9:16", "PORTRAIT_9_16"}:
-        raise HTTPException(status_code=422, detail="Video assets must declare a vertical 9:16 aspect_ratio in metadata.")
+    if payload.asset_type == "video":
+        width = payload.metadata.get("width")
+        height = payload.metadata.get("height")
+        if width is None or height is None:
+            raise HTTPException(status_code=422, detail="Video metadata must include the actual width and height.")
+        if not isinstance(width, int) or not isinstance(height, int) or width <= 0 or height <= 0:
+            raise HTTPException(status_code=422, detail="Video width and height must be positive integers.")
+        if width >= height:
+            raise HTTPException(status_code=422, detail="Video media must be portrait; provide its actual dimensions.")
+        payload.metadata["aspect_ratio"] = f"{width}:{height}"
     asset = MarketingMediaAsset(post_id=post.id, provider=payload.provider, asset_type=payload.asset_type, title=payload.title.strip(), external_asset_id=payload.external_asset_id, share_url=share_url, preview_url=preview_url, page_count=payload.page_count, duration_seconds=payload.duration_seconds, metadata_json=payload.metadata, created_by=actor.admin_email)
     post.revision += 1
     post.status = "draft"

@@ -46,6 +46,13 @@ export default function Header() {
           ))}
 
           <Link
+            href="/marketing-studio"
+            onClick={() => setMenuOpen(false)}
+          >
+            Marketing Studio
+          </Link>
+
+          <Link
             href="/contact"
             className="nav-cta"
             onClick={() => setMenuOpen(false)}

@@ -54,7 +54,7 @@ class MediaAssetCreate(BaseModel):
     asset_type: Literal["image", "canva_design", "carousel", "video"]
     title: str = Field(min_length=2, max_length=180)
     external_asset_id: str | None = Field(default=None, max_length=180)
-    share_url: str = Field(min_length=12, max_length=2000)
+    share_url: str | None = Field(default=None, min_length=12, max_length=2000)
     preview_url: str | None = Field(default=None, max_length=2000)
     page_count: int | None = Field(default=None, ge=1, le=100)
     duration_seconds: int | None = Field(default=None, ge=1, le=3600)
@@ -68,8 +68,10 @@ class MediaAssetOut(BaseModel):
     asset_type: str
     title: str
     external_asset_id: str | None
-    share_url: str
+    share_url: str | None
     preview_url: str | None
+    width: int | None = None
+    height: int | None = None
     page_count: int | None
     duration_seconds: int | None
     metadata: dict

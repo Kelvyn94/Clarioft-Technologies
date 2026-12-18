@@ -561,3 +561,68 @@ def test_analytics_status_is_authenticated_and_explicitly_not_connected(client):
     assert payload["source_connections"] == []
     assert "qualified_enquiries" in payload["supported_metrics"]
     assert "post_id" in payload["required_dimensions"]
+
+
+
+def test_analytics_import_requires_authentication(client):
+    response = client.post(
+        "/api/marketing/analytics/import",
+        content="post_id,platform,metric_name,metric_value,reporting_date\n",
+        headers={"Content-Type": "text/csv"},
+    )
+    assert response.status_code == 401
+    assert client.get("/api/marketing/analytics/summary").status_code == 401
+
+
+def test_analytics_csv_import_is_aggregate_only_and_summarized(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf, "Content-Type": "text/csv"}
+    created = client.post(
+        "/api/marketing/posts",
+        json={
+            "title": "Analytics test post",
+            "caption": "Aggregate metrics test content for campaign analytics.",
+            "platforms": ["Facebook"],
+        },
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert created.status_code == 201
+    post_id = created.json()["id"]
+    csv_content = (
+        "post_id,platform,metric_name,metric_value,reporting_date\n"
+        f"{post_id},Facebook,impressions,120,2026-12-18\n"
+        f"{post_id},Facebook,clicks,7,2026-12-18\n"
+    )
+    imported = client.post(
+        "/api/marketing/analytics/import",
+        content=csv_content,
+        headers=headers,
+    )
+    assert imported.status_code == 200
+    assert imported.json()["accepted_rows"] == 2
+    assert imported.json()["rejected_rows"] == 0
+    summary = client.get("/api/marketing/analytics/summary")
+    assert summary.status_code == 200
+    totals = {(row["platform"], row["metric"]): row["total"] for row in summary.json()}
+    assert totals[("Facebook", "impressions")] == 120
+    assert totals[("Facebook", "clicks")] == 7
+    duplicate = client.post(
+        "/api/marketing/analytics/import",
+        content=csv_content,
+        headers=headers,
+    )
+    assert duplicate.status_code == 409
+
+
+def test_analytics_csv_rejects_customer_identifiers(client):
+    csrf = login(client)
+    csv_content = (
+        "post_id,platform,metric_name,metric_value,reporting_date,customer_email\n"
+        "post-1,Facebook,clicks,1,2026-12-18,person@example.test\n"
+    )
+    response = client.post(
+        "/api/marketing/analytics/import",
+        content=csv_content,
+        headers={"X-CSRF-Token": csrf, "Content-Type": "text/csv"},
+    )
+    assert response.status_code == 422

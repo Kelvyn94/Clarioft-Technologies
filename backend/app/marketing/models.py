@@ -113,3 +113,30 @@ class MarketingAuditEvent(Base):
     resource_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+
+
+class MarketingMetricImport(Base):
+    __tablename__ = "marketing_metric_imports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    file_checksum: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="completed")
+    total_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    accepted_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    rejected_rows: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    imported_by: Mapped[str] = mapped_column(String(254), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class MarketingPostMetric(Base):
+    __tablename__ = "marketing_post_metrics"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    import_id: Mapped[str] = mapped_column(ForeignKey("marketing_metric_imports.id", ondelete="CASCADE"), nullable=False, index=True)
+    post_id: Mapped[str] = mapped_column(ForeignKey("marketing_posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    platform: Mapped[str] = mapped_column(String(24), nullable=False)
+    metric_name: Mapped[str] = mapped_column(String(40), nullable=False)
+    metric_value: Mapped[int] = mapped_column(Integer, nullable=False)
+    reporting_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)

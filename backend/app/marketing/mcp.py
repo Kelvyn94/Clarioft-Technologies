@@ -20,6 +20,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from app.marketing.database import configure_database, get_session_factory
+from app.marketing.campaign_metadata import decode_campaign_description, encode_campaign_description
+from app.marketing.campaign_templates import list_campaign_templates
 from app.marketing.models import MarketingCampaign, MarketingMediaAsset, MarketingPost
 from app.marketing.media import media_out, validate_canva_preview_url, validate_canva_url
 from app.marketing.router import _audit, _post_out
@@ -133,12 +135,21 @@ def list_campaigns() -> list[dict[str, Any]]:
             {
                 "id": row.id,
                 "name": row.name,
-                "description": row.description,
+                **decode_campaign_description(row.description),
                 "status": row.status,
                 "updated_at": row.updated_at.isoformat(),
             }
             for row in rows
         ]
+
+
+@mcp.tool(
+    title="List sector campaign templates",
+    annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
+)
+def list_sector_campaign_templates() -> list[dict[str, Any]]:
+    """List reusable sector-specific campaign starter templates."""
+    return list_campaign_templates()
 
 
 @mcp.tool(
@@ -157,20 +168,25 @@ def list_posts(limit: int = 30) -> list[dict[str, Any]]:
     title="Create campaign",
     annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False),
 )
-def create_campaign(name: str, description: str | None = None) -> dict[str, Any]:
-    """Create a Marketing Studio campaign. This action never publishes content."""
+def create_campaign(
+    name: str,
+    description: str | None = None,
+    sector: str | None = None,
+    target_audience: str | None = None,
+) -> dict[str, Any]:
+    """Create a sector-tagged Marketing Studio campaign. This action never publishes content."""
     title = name.strip()
     if not 2 <= len(title) <= 120:
         raise ValueError("Campaign name must be 2–120 characters.")
-    if description is not None and len(description) > 500:
-        raise ValueError("Campaign description must be 500 characters or fewer.")
+    stored_description = encode_campaign_description(description, sector, target_audience)
+    metadata = decode_campaign_description(stored_description)
     with _db_session() as db:
-        campaign = MarketingCampaign(name=title, description=description)
+        campaign = MarketingCampaign(name=title, description=stored_description)
         db.add(campaign)
         db.flush()
         _audit(db, "mcp:clarioft-marketing", "mcp.campaign.created", "campaign", campaign.id)
         db.commit()
-        return {"id": campaign.id, "name": campaign.name, "status": campaign.status, "saved_as": "campaign"}
+        return {"id": campaign.id, "name": campaign.name, **metadata, "status": campaign.status, "saved_as": "campaign"}
 
 
 @mcp.tool(
@@ -208,13 +224,15 @@ def create_campaign_bundle(
     name: str,
     posts: list[dict[str, Any]],
     description: str | None = None,
+    sector: str | None = None,
+    target_audience: str | None = None,
 ) -> dict[str, Any]:
     """Create a campaign and 1–20 draft posts atomically. Does not publish or approve."""
     title = name.strip()
     if not 2 <= len(title) <= 120 or not 1 <= len(posts) <= 20:
         raise ValueError("Campaign name must be 2–120 characters and contain 1–20 posts.")
-    if description is not None and len(description) > 500:
-        raise ValueError("Campaign description must be 500 characters or fewer.")
+    stored_description = encode_campaign_description(description, sector, target_audience)
+    campaign_metadata = decode_campaign_description(stored_description)
     for item in posts:
         post_title = str(item.get("title", "")).strip()
         caption = str(item.get("caption", ""))
@@ -224,7 +242,7 @@ def create_campaign_bundle(
 
     with _db_session() as db:
         try:
-            campaign = MarketingCampaign(name=title, description=description)
+            campaign = MarketingCampaign(name=title, description=stored_description)
             db.add(campaign)
             db.flush()
             created = []
@@ -250,6 +268,7 @@ def create_campaign_bundle(
             return {
                 "campaign_id": campaign.id,
                 "campaign_name": campaign.name,
+                **campaign_metadata,
                 "posts": created,
                 "saved_as": "draft",
             }

@@ -4,7 +4,8 @@ import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Platform = "Facebook" | "Instagram" | "LinkedIn" | "TikTok";
-type Status = "draft" | "approved";
+type Status = "draft" | "approved" | "rejected";
+type MediaAsset = { id: string; post_id: string; provider: "canva"; asset_type: "image" | "canva_design" | "carousel" | "video"; title: string; external_asset_id: string | null; share_url: string; preview_url: string | null; page_count: number | null; duration_seconds: number | null; metadata: Record<string, unknown>; created_at: string };
 type ApiPost = {
   id: string;
   campaign_id: string | null;
@@ -17,6 +18,7 @@ type ApiPost = {
   approved_revision: number | null;
   created_at: string;
   updated_at: string;
+  media_assets: MediaAsset[];
 };
 type StudioPost = {
   id: string;
@@ -28,6 +30,7 @@ type StudioPost = {
   status: Status;
   revision: number;
   updatedAt: string;
+  mediaAssets: MediaAsset[];
 };
 type AuthUser = { authenticated: boolean; email?: string | null };
 
@@ -71,6 +74,7 @@ function fromApi(post: ApiPost): StudioPost {
     status: post.status,
     revision: post.revision,
     updatedAt: post.updated_at,
+    mediaAssets: post.media_assets ?? [],
   };
 }
 
@@ -91,6 +95,12 @@ export default function MarketingStudioPage() {
   const [error, setError] = useState("");
   const [importJson, setImportJson] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  const [mediaTitle, setMediaTitle] = useState("");
+  const [mediaType, setMediaType] = useState<MediaAsset["asset_type"]>("image");
+  const [mediaShareUrl, setMediaShareUrl] = useState("");
+  const [mediaPreviewUrl, setMediaPreviewUrl] = useState("");
+  const [mediaPageCount, setMediaPageCount] = useState("3");
+  const [mediaDuration, setMediaDuration] = useState("");
 
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
@@ -132,7 +142,7 @@ export default function MarketingStudioPage() {
   }, []);
 
   const approvedCount = posts.filter((post) => post.status === "approved").length;
-  const draftCount = posts.length - approvedCount;
+  const draftCount = posts.filter((post) => post.status === "draft").length;
 
   function selectPost(id: string) {
     setSelectedId(id);
@@ -157,6 +167,7 @@ export default function MarketingStudioPage() {
       status: "draft",
       revision: 1,
       updatedAt: new Date().toISOString(),
+      mediaAssets: [],
     };
     setSelectedPost(post);
     setSelectedId(post.id);
@@ -281,6 +292,37 @@ export default function MarketingStudioPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function rejectSelected() {
+    if (!selectedPost || selectedPost.id.startsWith("new-")) return;
+    setBusy(true);
+    setError("");
+    try {
+      const rejected = fromApi(await api<ApiPost>(`/posts/${selectedPost.id}/reject`, { method: "POST" }));
+      setSelectedPost(rejected);
+      setPosts((current) => current.map((post) => post.id === rejected.id ? rejected : post));
+      setNotice("Rejected. This revision remains saved and is not publishable.");
+    } catch (err) { setError(err instanceof Error ? err.message : "Rejection failed."); }
+    finally { setBusy(false); }
+  }
+
+  async function attachMedia() {
+    if (!selectedPost || selectedPost.id.startsWith("new-")) {
+      setError("Save the post before attaching its Canva design.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await api<MediaAsset>(`/posts/${selectedPost.id}/media`, { method: "POST", body: JSON.stringify({ provider: "canva", asset_type: mediaType, title: mediaTitle, share_url: mediaShareUrl, preview_url: mediaPreviewUrl || null, page_count: mediaType === "carousel" ? Number(mediaPageCount) : null, duration_seconds: mediaDuration ? Number(mediaDuration) : null }) });
+      const refreshed = fromApi(await api<ApiPost>(`/posts/${selectedPost.id}`));
+      setSelectedPost(refreshed);
+      setPosts((current) => current.map((post) => post.id === refreshed.id ? refreshed : post));
+      setMediaTitle(""); setMediaShareUrl(""); setMediaPreviewUrl(""); setMediaDuration("");
+      setNotice("Canva media linked to this post and saved in the Marketing database.");
+    } catch (err) { setError(err instanceof Error ? err.message : "Could not attach Canva media."); }
+    finally { setBusy(false); }
   }
 
   async function signOut() {
@@ -413,7 +455,12 @@ export default function MarketingStudioPage() {
                 </div>
                 <label className="fieldLabel">CAPTION<textarea value={selectedPost.caption} onChange={(event) => updateSelected({ caption: event.target.value })} rows={9} placeholder="Your reviewed caption will appear here..." /></label>
                 <div className="editorFooter"><span>Revision {selectedPost.revision} · changes must be saved before approval</span><button className="secondaryButton" onClick={saveSelected} disabled={busy}>{busy ? "Saving…" : "Save draft"}</button></div>
-                <div className="approvalRow"><div><strong>Review before publishing</strong><small>Approval records your review only. It does not publish the post.</small></div><button className="approveButton" onClick={approveSelected} disabled={busy || selectedPost.id.startsWith("new-")}>✓ Approve content</button></div>
+                <section className="mediaWorkbench" aria-label="Attached media"><div className="mediaHeading"><div><span className="eyebrow">CREATIVE ASSETS</span><h3>Media linked to this post</h3></div><span>{selectedPost.mediaAssets.length} assets</span></div>
+                  {selectedPost.mediaAssets.map((asset) => <article className="mediaAssetCard" key={asset.id}>{asset.preview_url ? <a href={asset.share_url} target="_blank" rel="noreferrer"><img src={asset.preview_url} alt={asset.title} /></a> : <div className="mediaAssetIcon">{asset.asset_type === "video" ? "▶" : asset.asset_type === "carousel" ? "▤" : "▧"}</div>}<div className="mediaAssetInfo"><strong>{asset.title}</strong><small>{asset.asset_type.replace("_", " ").toUpperCase()}{asset.page_count ? ` · ${asset.page_count} pages` : ""}{asset.duration_seconds ? ` · ${asset.duration_seconds}s` : ""}</small><a href={asset.share_url} target="_blank" rel="noreferrer">Open editable Canva design ↗</a></div></article>)}
+                  {!selectedPost.mediaAssets.length && <p className="mediaEmpty">No creative assets attached yet. Create the artwork in Canva, then link its share URL here or use Claude’s Clarioft media tool.</p>}
+                  <div className="mediaAttachForm"><strong>Attach a Canva asset</strong><label>Asset type<select value={mediaType} onChange={(event) => setMediaType(event.target.value as MediaAsset["asset_type"])}><option value="image">Single image</option><option value="canva_design">Editable design</option><option value="carousel">3-slide carousel</option><option value="video">Short vertical video</option></select></label><label>Asset title<input value={mediaTitle} onChange={(event) => setMediaTitle(event.target.value)} placeholder="e.g. Retail stock control visual" /></label><label>Canva share URL<input type="url" value={mediaShareUrl} onChange={(event) => setMediaShareUrl(event.target.value)} placeholder="https://www.canva.com/design/..." /></label><label>Preview image URL (optional)<input type="url" value={mediaPreviewUrl} onChange={(event) => setMediaPreviewUrl(event.target.value)} placeholder="Canva-hosted preview URL" /></label>{mediaType === "carousel" && <label>Slide count<input type="number" min="3" max="3" value={mediaPageCount} onChange={(event) => setMediaPageCount(event.target.value)} /></label>}{mediaType === "video" && <label>Duration in seconds<input type="number" min="1" max="3600" value={mediaDuration} onChange={(event) => setMediaDuration(event.target.value)} /></label>}<button className="secondaryButton" type="button" onClick={attachMedia} disabled={busy || !mediaTitle.trim() || !mediaShareUrl.trim() || selectedPost.id.startsWith("new-")}>＋ Attach media</button></div>
+                </section>
+                <div className="approvalRow"><div><strong>Review before publishing</strong><small>Approval records your review only. It does not publish the post.</small></div><div className="approvalActions"><button className="rejectButton" onClick={rejectSelected} disabled={busy || selectedPost.id.startsWith("new-")}>Reject</button><button className="approveButton" onClick={approveSelected} disabled={busy || selectedPost.id.startsWith("new-")}>✓ Approve content</button></div></div>
               </> : <div className="emptyState"><h3>Your content library is ready.</h3><p>Create your first draft to start planning a campaign.</p><button className="primaryButton" onClick={createDraft}>＋ Create your first post</button></div>}
             </div>
 
@@ -435,7 +482,7 @@ export default function MarketingStudioPage() {
           <section className="libraryPanel" id="library">
             <div className="panelHeading"><div><span className="eyebrow">YOUR CONTENT</span><h2>Draft library</h2></div><span className="libraryCount">{posts.length} items</span></div>
             <div className="postList">
-              {posts.map((post) => <button type="button" key={post.id} className={post.id === selectedId ? "postRowActive" : "postRow"} onClick={() => selectPost(post.id)}><span className="postType">Aa</span><span className="postInfo"><strong>{post.title || "Untitled post"}</strong><small>{post.campaign || "Unassigned campaign"} · {post.platforms.join(", ") || "No channels"}</small></span><span className={post.status === "approved" ? "approvedStatus" : "draftStatus"}>{post.status}</span><span className="rowArrow">↗</span></button>)}
+              {posts.map((post) => <button type="button" key={post.id} className={post.id === selectedId ? "postRowActive" : "postRow"} onClick={() => selectPost(post.id)}><span className="postType">{post.mediaAssets.length ? "▧" : "Aa"}</span><span className="postInfo"><strong>{post.title || "Untitled post"}</strong><small>{post.campaign || "Unassigned campaign"} · {post.platforms.join(", ")} · {post.mediaAssets.length} media</small></span><span className={post.status === "approved" ? "approvedStatus" : post.status === "rejected" ? "rejectedStatus" : "draftStatus"}>{post.status}</span><span className="rowArrow">↗</span></button>)}
               {!posts.length && <p className="previewFootnote">No saved posts yet. Create a draft to begin.</p>}
             </div>
           </section>

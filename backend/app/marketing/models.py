@@ -35,6 +35,25 @@ class MarketingPost(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     campaign: Mapped[MarketingCampaign | None] = relationship(back_populates="posts")
+    media_assets: Mapped[list["MarketingMediaAsset"]] = relationship(back_populates="post", cascade="all, delete-orphan", order_by="MarketingMediaAsset.created_at.desc()")
+
+
+class MarketingMediaAsset(Base):
+    __tablename__ = "marketing_media_assets"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid4()))
+    post_id: Mapped[str] = mapped_column(ForeignKey("marketing_posts.id", ondelete="CASCADE"), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(24), nullable=False, default="canva")
+    asset_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    external_asset_id: Mapped[str | None] = mapped_column(String(180), nullable=True)
+    share_url: Mapped[str] = mapped_column(Text, nullable=False)
+    preview_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_by: Mapped[str] = mapped_column(String(254), nullable=False, default="mcp:clarioft-marketing")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    post: Mapped[MarketingPost] = relationship(back_populates="media_assets")
 
 
 class MarketingSession(Base):

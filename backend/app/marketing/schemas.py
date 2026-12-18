@@ -49,6 +49,33 @@ class PostUpdate(BaseModel):
         return value
 
 
+class MediaAssetCreate(BaseModel):
+    provider: Literal["canva"] = "canva"
+    asset_type: Literal["image", "canva_design", "carousel", "video"]
+    title: str = Field(min_length=2, max_length=180)
+    external_asset_id: str | None = Field(default=None, max_length=180)
+    share_url: str = Field(min_length=12, max_length=2000)
+    preview_url: str | None = Field(default=None, max_length=2000)
+    page_count: int | None = Field(default=None, ge=1, le=100)
+    duration_seconds: int | None = Field(default=None, ge=1, le=3600)
+    metadata: dict = Field(default_factory=dict)
+
+
+class MediaAssetOut(BaseModel):
+    id: str
+    post_id: str
+    provider: str
+    asset_type: str
+    title: str
+    external_asset_id: str | None
+    share_url: str
+    preview_url: str | None
+    page_count: int | None
+    duration_seconds: int | None
+    metadata: dict
+    created_at: datetime
+
+
 class PostOut(BaseModel):
     id: str
     campaign_id: str | None
@@ -61,6 +88,7 @@ class PostOut(BaseModel):
     approved_revision: int | None
     created_at: datetime
     updated_at: datetime
+    media_assets: list[MediaAssetOut] = Field(default_factory=list)
 
 
 class LoginRequest(BaseModel):

@@ -5,7 +5,9 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
 
   async rewrites() {
-    const apiBase = process.env.MARKETING_API_PROXY_TARGET || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
+    const productionApiBase = "https://clarioft-marketing-api.onrender.com";
+    const developmentApiBase = "http://127.0.0.1:8000";
+    const apiBase = process.env.MARKETING_API_PROXY_TARGET || process.env.NEXT_PUBLIC_API_URL || (process.env.NODE_ENV === "production" ? productionApiBase : developmentApiBase);
     return [
       {
         source: "/api/marketing/:path*",

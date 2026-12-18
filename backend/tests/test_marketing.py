@@ -291,3 +291,77 @@ def test_mcp_rejects_get_transport_probe(client, monkeypatch):
     # An unauthenticated GET must be rejected before the SDK opens an SSE stream.
     response = client.get("/api/marketing/mcp")
     assert response.status_code == 401
+
+
+def test_media_endpoints_validate_canva_urls_and_link_assets_to_posts(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    created = client.post("/api/marketing/posts", headers=headers, json={
+        "title": "Retail stock control",
+        "caption": "Help your team keep stock records clearer.",
+        "platforms": ["Facebook"],
+    })
+    post_id = created.json()["id"]
+    invalid = client.post(f"/api/marketing/posts/{post_id}/media", headers=headers, json={
+        "asset_type": "image", "title": "Invalid link", "share_url": "https://evil.example/design/123"
+    })
+    assert invalid.status_code == 422
+    attached = client.post(f"/api/marketing/posts/{post_id}/media", headers=headers, json={
+        "asset_type": "image", "title": "Retail stock visual",
+        "share_url": "https://www.canva.com/design/DAF-example/share",
+        "preview_url": "https://www.canva.com/design/DAF-example/preview",
+    })
+    assert attached.status_code == 201
+    assert attached.json()["post_id"] == post_id
+    fetched = client.get(f"/api/marketing/posts/{post_id}")
+    assert fetched.status_code == 200
+    assert len(fetched.json()["media_assets"]) == 1
+    assert fetched.json()["media_assets"][0]["title"] == "Retail stock visual"
+    removed = client.delete(f"/api/marketing/posts/{post_id}/media/{attached.json()['id']}", headers=headers)
+    assert removed.status_code == 204
+    assert client.get(f"/api/marketing/posts/{post_id}").json()["media_assets"] == []
+
+
+def test_carousel_requires_exactly_three_pages(client):
+    csrf = login(client)
+    post = client.post("/api/marketing/posts", headers={"X-CSRF-Token": csrf}, json={
+        "title": "Carousel test", "caption": "A useful three slide carousel test.", "platforms": ["LinkedIn"]
+    }).json()
+    response = client.post(f"/api/marketing/posts/{post['id']}/media", headers={"X-CSRF-Token": csrf}, json={
+        "asset_type": "carousel", "title": "Three slide guide",
+        "share_url": "https://www.canva.com/design/DAF-example/share", "page_count": 4
+    })
+    assert response.status_code == 422
+
+
+def test_reject_post_requires_auth_and_can_be_edited_back_to_draft(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    post = client.post("/api/marketing/posts", headers=headers, json={
+        "title": "Review test", "caption": "A complete post ready for review.", "platforms": ["LinkedIn"]
+    }).json()
+    rejected = client.post(f"/api/marketing/posts/{post['id']}/reject", headers=headers)
+    assert rejected.status_code == 200
+    assert rejected.json()["status"] == "rejected"
+    assert rejected.json()["approved_revision"] is None
+    revised = client.patch(f"/api/marketing/posts/{post['id']}", headers=headers, json={
+        "caption": "An improved caption after reviewer feedback."
+    })
+    assert revised.status_code == 200
+    assert revised.json()["status"] == "draft"
+    assert revised.json()["revision"] == 2
+
+
+def test_mcp_exposes_media_tools_without_removing_existing_tools(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {"Authorization": "Bearer test-secret-token-long-enough-0123456789", "Accept": "application/json, text/event-stream"}
+    initialized = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 31, "method": "initialize",
+        "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test", "version": "1.0"}}
+    })
+    assert initialized.status_code == 200
+    headers["MCP-Protocol-Version"] = initialized.json()["result"]["protocolVersion"]
+    listed = client.post("/api/marketing/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 32, "method": "tools/list"})
+    names = {tool["name"] for tool in listed.json()["result"]["tools"]}
+    assert {"list_campaigns", "list_posts", "create_post", "update_post", "get_brand_identity"} <= names
+    assert {"attach_media_to_post", "list_post_media", "remove_post_media"} <= names

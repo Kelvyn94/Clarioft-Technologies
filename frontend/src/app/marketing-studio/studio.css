@@ -65,3 +65,25 @@
 .importPanel{margin:22px 0;padding:22px 24px;border:1px solid #dce9e6;border-radius:13px;background:linear-gradient(135deg,#f8fcfb,#f0f7f5)}
 .importPanelHeader{display:flex;align-items:center;justify-content:space-between;gap:24px}.importPanelHeader h2{margin:7px 0 6px;color:#183b4b;font:700 17px Manrope,sans-serif}.importPanelHeader p{max-width:620px;margin:0;color:#738681;font-size:11px;line-height:1.65}.importPanelBody{margin-top:20px;padding-top:18px;border-top:1px solid #dce9e6}.importPanelBody textarea{display:block;width:100%;margin-top:8px;padding:13px;border:1px solid #d6e4e1;border-radius:9px;background:#fff;color:#203849;font:11px/1.65 'DM Sans',sans-serif;resize:vertical}.importActions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px}.importActions span{color:#7a8e89;font-size:10px}.textButton{margin-top:10px;border:0;background:transparent;color:#147d73;font-size:10px;font-weight:700;cursor:pointer}
 @media(max-width:640px){.importPanel{padding:16px}.importPanelHeader,.importActions{align-items:stretch;flex-direction:column}.importPanelHeader .secondaryButton{width:100%}}
+
+.mediaWorkbench{margin-top:22px;padding:18px;border:1px solid #e1ebe9;border-radius:11px;background:#fbfdfc}
+.mediaHeading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.mediaHeading h3{margin:5px 0 0;color:#1b3546;font:700 14px Manrope,sans-serif}
+.mediaHeading>span{font-size:9px;color:#6f8983}
+.mediaAssetCard{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid #e9efed}
+.mediaAssetCard img{width:82px;height:66px;object-fit:cover;border-radius:7px;border:1px solid #e2eae8}
+.mediaAssetIcon{width:82px;height:66px;display:grid;place-items:center;border-radius:7px;background:#102d3b;color:#51d6c3;font-size:22px}
+.mediaAssetInfo{min-width:0;display:grid;gap:5px}
+.mediaAssetInfo strong{font-size:11px;color:#284253}
+.mediaAssetInfo small{font-size:8px;color:#899a9b;letter-spacing:.5px}
+.mediaAssetInfo a{font-size:9px;color:#087f73;text-decoration:none;font-weight:700}
+.mediaEmpty{font-size:10px;line-height:1.7;color:#82938f}
+.mediaAttachForm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px;padding-top:14px;border-top:1px solid #e4ece9}
+.mediaAttachForm>strong{grid-column:1/-1;color:#294655;font-size:11px}
+.mediaAttachForm label{display:grid;gap:6px;color:#72837f;font-size:9px;font-weight:700}
+.mediaAttachForm input,.mediaAttachForm select{min-width:0;width:100%;border:1px solid #dce7e5;border-radius:7px;background:#fff;padding:9px;color:#294655;font:10px 'DM Sans',sans-serif}
+.mediaAttachForm button{grid-column:1/-1;justify-self:start}
+.approvalActions{display:flex;gap:8px;flex-wrap:wrap}
+.rejectButton{border:1px solid #efd6d2;border-radius:8px;background:#fff7f6;color:#a34c43;padding:10px 14px;font-size:10px;font-weight:700;cursor:pointer}
+.rejectedStatus{font-size:9px;padding:5px 9px;border-radius:20px;white-space:nowrap;font-weight:700;color:#a34c43;background:#fff0ee}
+@media(max-width:580px){.mediaAttachForm{grid-template-columns:1fr}.mediaAttachForm>strong,.mediaAttachForm button{grid-column:1}.mediaAssetCard{align-items:flex-start}}

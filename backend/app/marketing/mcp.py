@@ -20,7 +20,8 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 
 from app.marketing.database import configure_database, get_session_factory
-from app.marketing.models import MarketingCampaign, MarketingPost
+from app.marketing.models import MarketingCampaign, MarketingMediaAsset, MarketingPost
+from app.marketing.media import media_out, validate_canva_url
 from app.marketing.router import _audit, _post_out
 
 mcp = MCPServer("clarioft-marketing-studio")
@@ -225,6 +226,87 @@ def create_campaign_bundle(
         except Exception:
             db.rollback()
             raise
+
+
+
+@mcp.tool(
+    title="Attach Canva media to a draft",
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False),
+)
+def attach_media_to_post(
+    post_id: str,
+    asset_type: str,
+    title: str,
+    share_url: str,
+    preview_url: str | None = None,
+    external_asset_id: str | None = None,
+    page_count: int | None = None,
+    duration_seconds: int | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Attach an HTTPS Canva share link to a saved post. Types: image, canva_design, carousel (exactly 3 pages), video. This never publishes."""
+    if asset_type not in {"image", "canva_design", "carousel", "video"}:
+        raise ValueError("Unsupported asset_type.")
+    clean_title = title.strip()
+    if not 2 <= len(clean_title) <= 180:
+        raise ValueError("Media title must be 2–180 characters.")
+    if asset_type == "carousel" and page_count != 3:
+        raise ValueError("Carousel assets must contain exactly three pages.")
+    if page_count is not None and not 1 <= page_count <= 100:
+        raise ValueError("page_count must be between 1 and 100.")
+    if duration_seconds is not None and not 1 <= duration_seconds <= 3600:
+        raise ValueError("duration_seconds must be between 1 and 3600.")
+    if len(str(metadata or {}).encode("utf-8")) > 10000:
+        raise ValueError("Media metadata is too large.")
+    share = validate_canva_url(share_url, required=True)
+    preview = validate_canva_url(preview_url)
+    with _db_session() as db:
+        post = db.get(MarketingPost, post_id)
+        if not post:
+            raise ValueError("Post not found. Save the text draft first, then attach its Canva design.")
+        asset = MarketingMediaAsset(post_id=post.id, provider="canva", asset_type=asset_type, title=clean_title, external_asset_id=external_asset_id, share_url=share, preview_url=preview, page_count=page_count, duration_seconds=duration_seconds, metadata_json=metadata or {}, created_by="mcp:clarioft-marketing")
+        post.revision += 1
+        post.status = "draft"
+        post.approved_revision = None
+        db.add(asset)
+        _audit(db, "mcp:clarioft-marketing", "mcp.media.attached", "media_asset", asset.id, {"post_id": post.id, "asset_type": asset_type, "post_revision": post.revision})
+        db.commit()
+        db.refresh(asset)
+        return media_out(asset)
+
+
+@mcp.tool(
+    title="List media for a draft",
+    annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
+)
+def list_post_media(post_id: str) -> list[dict[str, Any]]:
+    """List Canva assets attached to one saved marketing draft."""
+    with _db_session() as db:
+        if not db.get(MarketingPost, post_id):
+            raise ValueError("Post not found.")
+        rows = db.query(MarketingMediaAsset).filter(MarketingMediaAsset.post_id == post_id).order_by(MarketingMediaAsset.created_at.desc()).all()
+        return [media_out(item) for item in rows]
+
+
+@mcp.tool(
+    title="Remove media from a draft",
+    annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False),
+)
+def remove_post_media(post_id: str, asset_id: str) -> dict[str, str]:
+    """Remove one attached Canva asset from its matching post. Does not delete the Canva design."""
+    with _db_session() as db:
+        asset = db.get(MarketingMediaAsset, asset_id)
+        if not asset or asset.post_id != post_id:
+            raise ValueError("Media asset not found for this post.")
+        post = db.get(MarketingPost, post_id)
+        if post:
+            post.revision += 1
+            post.status = "draft"
+            post.approved_revision = None
+        db.delete(asset)
+        _audit(db, "mcp:clarioft-marketing", "mcp.media.removed", "media_asset", asset_id, {"post_id": post_id, "post_revision": post.revision if post else None})
+        db.commit()
+        return {"removed": asset_id, "post_id": post_id, "canva_design_deleted": "false"}
 
 
 @mcp.tool(

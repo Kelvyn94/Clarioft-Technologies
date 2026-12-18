@@ -12,8 +12,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.marketing.database import get_db
-from app.marketing.models import MarketingApproval, MarketingAuditEvent, MarketingCampaign, MarketingPost, MarketingSession
-from app.marketing.schemas import AuthStatus, CampaignBundleCreate, CampaignCreate, CampaignOut, CaptionGenerateRequest, CaptionGenerateResponse, LoginRequest, PostCreate, PostOut, PostUpdate
+from app.marketing.models import MarketingApproval, MarketingAuditEvent, MarketingCampaign, MarketingMediaAsset, MarketingPost, MarketingSession
+from app.marketing.schemas import AuthStatus, CampaignBundleCreate, CampaignCreate, CampaignOut, CaptionGenerateRequest, CaptionGenerateResponse, LoginRequest, MediaAssetCreate, PostCreate, PostOut, PostUpdate
+from app.marketing.media import media_out, validate_canva_url
 
 router = APIRouter(prefix="/api/marketing", tags=["Marketing Studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -76,7 +77,7 @@ def _require_csrf(request: Request, record: MarketingSession) -> None:
 
 
 def _post_out(post: MarketingPost) -> PostOut:
-    return PostOut(id=post.id, campaign_id=post.campaign_id, campaign_name=post.campaign.name if post.campaign else None, title=post.title, caption=post.caption, platforms=post.platforms, status=post.status, revision=post.revision, approved_revision=post.approved_revision, created_at=post.created_at, updated_at=post.updated_at)
+    return PostOut(id=post.id, campaign_id=post.campaign_id, campaign_name=post.campaign.name if post.campaign else None, title=post.title, caption=post.caption, platforms=post.platforms, status=post.status, revision=post.revision, approved_revision=post.approved_revision, created_at=post.created_at, updated_at=post.updated_at, media_assets=[media_out(asset) for asset in post.media_assets])
 
 
 @router.post("/auth/login", response_model=AuthStatus)
@@ -234,6 +235,51 @@ def approve_post(post_id: str, request: Request, db: DB):
     return _post_out(post)
 
 
+@router.post("/posts/{post_id}/media", status_code=status.HTTP_201_CREATED)
+def attach_media(post_id: str, payload: MediaAssetCreate, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    post = db.get(MarketingPost, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found.")
+    try:
+        share_url = validate_canva_url(payload.share_url, required=True)
+        preview_url = validate_canva_url(payload.preview_url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if payload.asset_type == "carousel" and payload.page_count != 3:
+        raise HTTPException(status_code=422, detail="Carousel assets must declare exactly three pages for this workflow.")
+    if len(str(payload.metadata).encode("utf-8")) > 10000:
+        raise HTTPException(status_code=422, detail="Media metadata is too large.")
+    asset = MarketingMediaAsset(post_id=post.id, provider=payload.provider, asset_type=payload.asset_type, title=payload.title.strip(), external_asset_id=payload.external_asset_id, share_url=share_url, preview_url=preview_url, page_count=payload.page_count, duration_seconds=payload.duration_seconds, metadata_json=payload.metadata, created_by=actor.admin_email)
+    post.revision += 1
+    post.status = "draft"
+    post.approved_revision = None
+    db.add(asset)
+    _audit(db, actor.admin_email, "media.attached", "media_asset", asset.id, {"post_id": post.id, "asset_type": asset.asset_type, "post_revision": post.revision})
+    db.commit()
+    db.refresh(asset)
+    return media_out(asset)
+
+
+@router.delete("/posts/{post_id}/media/{asset_id}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_media(post_id: str, asset_id: str, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    asset = db.get(MarketingMediaAsset, asset_id)
+    if not asset or asset.post_id != post_id:
+        raise HTTPException(status_code=404, detail="Media asset not found for this post.")
+    post = db.get(MarketingPost, post_id)
+    if post:
+        post.revision += 1
+        post.status = "draft"
+        post.approved_revision = None
+    _audit(db, actor.admin_email, "media.removed", "media_asset", asset.id, {"post_id": post_id, "post_revision": post.revision if post else None})
+    db.delete(asset)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/ai/status")
 def ai_status(request: Request, db: DB):
     _session(request, db)
@@ -286,6 +332,21 @@ def generate_caption(payload: CaptionGenerateRequest, request: Request, db: DB):
     _audit(db, actor.admin_email, "ai.caption_generated", "content", None, {"model": model, "platforms": payload.platforms})
     db.commit()
     return CaptionGenerateResponse(caption=caption[:10000], model=model)
+
+
+@router.post("/posts/{post_id}/reject", response_model=PostOut)
+def reject_post(post_id: str, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    post = db.get(MarketingPost, post_id)
+    if not post:
+        raise HTTPException(status_code=404, detail="Post not found.")
+    post.status = "rejected"
+    post.approved_revision = None
+    _audit(db, actor.admin_email, "post.rejected", "post", post.id, {"revision": post.revision})
+    db.commit()
+    db.refresh(post)
+    return _post_out(post)
 
 
 @router.get("/connections")

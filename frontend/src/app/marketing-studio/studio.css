@@ -205,3 +205,38 @@
 .socialProviderCard button{width:100%;margin-top:auto}
 @media(max-width:900px){.socialProviderGrid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.socialProviderGrid{grid-template-columns:1fr}.socialProviderCard p{min-height:0}}
+
+/* Daily workflow: responsive off-canvas navigation and focused secondary panels */
+.menuToggle{display:none;align-items:center;justify-content:center;width:36px;height:36px;border:1px solid #e1eae9;border-radius:8px;background:#fff;color:#234454;font-size:17px;cursor:pointer}
+.topbarLeft{display:flex;align-items:center;gap:10px;min-width:0}
+.optionalPanel{margin-top:14px}
+.optionalSummary{display:flex;align-items:center;justify-content:space-between;gap:14px;list-style:none;cursor:pointer;padding:2px 1px}
+.optionalSummary::-webkit-details-marker{display:none}
+.optionalSummary:after{content:"＋";display:grid;place-items:center;flex:none;width:27px;height:27px;border:1px solid #e1ece8;border-radius:8px;color:#078f82;font-size:16px}
+.optionalPanel[open]>.optionalSummary:after{content:"−"}
+.optionalSummary>span:first-child{display:grid;gap:4px}
+.optionalSummary small{font-size:8px;letter-spacing:1.2px;font-weight:800;color:#078f82}
+.optionalSummary strong{font-size:12px;color:#294653}
+.summaryHint{margin-left:auto;color:#8a9a9a;font-size:9px;text-align:right}
+.optionalPanel[open]>.optionalSummary{padding-bottom:15px;margin-bottom:13px;border-bottom:1px solid #edf2f0}
+.sidebarScrim{display:none}
+@media(max-width:850px){
+  .menuToggle{display:inline-flex}
+  .sidebar{position:fixed;z-index:30;inset:0 auto 0 0;width:min(290px,84vw);height:100dvh;min-height:100dvh;padding:24px 18px;transform:translateX(-105%);transition:transform .22s ease;box-shadow:16px 0 50px #07192340}
+  .sidebar.sidebarOpen{transform:translateX(0)}
+  .sidebar .brand{padding:3px 11px 30px}
+  .sidebar .workspaceLabel,.sidebar .sideNav,.sidebar .sidebarBottom{display:block}
+  .sidebar .sideNav{display:grid}
+  .sidebar .sidebarBottom{display:flex;margin-top:auto}
+  .sidebarScrim{display:block;position:fixed;inset:0;z-index:29;border:0;background:#07192380;backdrop-filter:blur(2px)}
+  .topbar{z-index:10}
+}
+@media(max-width:560px){
+  .topbarLeft{gap:7px}
+  .topbarLeft .breadcrumb{display:none}
+  .topbarRight{gap:7px}
+  .topbarRight .modePill{display:none}
+  .summaryHint{max-width:125px;line-height:1.4}
+  .optionalSummary strong{font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){.sidebar{transition:none!important}}

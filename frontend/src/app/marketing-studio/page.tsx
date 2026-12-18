@@ -37,7 +37,6 @@ type CampaignTemplate = { id: string; name: string; sector: string; target_audie
 type CampaignSummary = { id: string; name: string; sector: string | null; target_audience: string | null; description: string | null; status: string };
 type AnalyticsReadiness = { enabled: boolean; storage_ready: boolean; missing_storage_objects?: string[]; source_connections: string[]; message: string; supported_metrics: string[]; required_dimensions: string[] };
 type AnalyticsSummaryRow = { platform: Platform; metric: string; reporting_date: string; total: number };
-type AssistantTask = "general" | "strategy" | "campaign" | "content" | "analysis";
 type SocialProvider = { platform: Platform; oauth_configured: boolean; connection_count: number; connect_enabled: boolean; status: string; required_environment: string[] };
 type SocialConnections = { enabled: boolean; providers: SocialProvider[]; connections: Array<{ id: string; platform: Platform; account_name: string | null; status: string; scopes: string[] }>; publishing_enabled: boolean; message: string };
 
@@ -103,15 +102,9 @@ export default function MarketingStudioPage() {
   const [analyticsFile, setAnalyticsFile] = useState<File | null>(null);
   const [analyticsImportBusy, setAnalyticsImportBusy] = useState(false);
   const [analyticsImportMessage, setAnalyticsImportMessage] = useState("");
-  const [assistantPrompt, setAssistantPrompt] = useState("");
-  const [assistantTask, setAssistantTask] = useState<AssistantTask>("strategy");
-  const [assistantAnswer, setAssistantAnswer] = useState("");
-  const [assistantModel, setAssistantModel] = useState("");
-  const [assistantMcpConnected, setAssistantMcpConnected] = useState(false);
-  const [assistantBusy, setAssistantBusy] = useState(false);
-  const [assistantError, setAssistantError] = useState("");
+  const [claudeBriefCopied, setClaudeBriefCopied] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [socialConnections, setSocialConnections] = useState<SocialConnections | null>(null);
-  const [aiReadiness, setAiReadiness] = useState<{ claude_configured: boolean; mcp_configured: boolean; ollama_configured: boolean; model: string | null; message: string } | null>(null);
   const [selectedId, setSelectedId] = useState("");
   const [selectedPost, setSelectedPost] = useState<StudioPost | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -133,17 +126,15 @@ export default function MarketingStudioPage() {
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
     setUser(auth);
-    const [rows, campaignRows, templateRows, analytics, connections, aiStatus] = await Promise.all([
+    const [rows, campaignRows, templateRows, analytics, connections] = await Promise.all([
       api<ApiPost[]>("/posts"),
       api<CampaignSummary[]>("/campaigns"),
       api<CampaignTemplate[]>("/campaign-templates"),
       api<AnalyticsReadiness>("/analytics/status"),
       api<SocialConnections>("/connections"),
-      api<typeof aiReadiness>("/ai/status"),
     ]);
     setAnalyticsReadiness(analytics);
     setSocialConnections(connections);
-    setAiReadiness(aiStatus);
     setCampaigns(campaignRows);
     setCampaignTemplates(templateRows);
     const mapped = rows.map(fromApi);
@@ -163,21 +154,19 @@ export default function MarketingStudioPage() {
       .then(async (auth) => {
         if (!active) return;
         setUser(auth);
-        const [rows, campaignRows, templateRows, analytics, connections, aiStatus] = await Promise.all([
+        const [rows, campaignRows, templateRows, analytics, connections] = await Promise.all([
           api<ApiPost[]>("/posts"),
           api<CampaignSummary[]>("/campaigns"),
           api<CampaignTemplate[]>("/campaign-templates"),
           api<AnalyticsReadiness>("/analytics/status"),
           api<SocialConnections>("/connections"),
-          api<typeof aiReadiness>("/ai/status"),
-        ]);
+            ]);
         if (!active) return;
         setCampaigns(campaignRows);
         setCampaignTemplates(templateRows);
         setAnalyticsReadiness(analytics);
         setSocialConnections(connections);
-        setAiReadiness(aiStatus);
-        const mapped = rows.map(fromApi);
+            const mapped = rows.map(fromApi);
         setPosts(mapped);
         setSelectedId(mapped[0]?.id ?? "");
         setSelectedPost(mapped[0] ?? null);
@@ -430,49 +419,34 @@ export default function MarketingStudioPage() {
     finally { setBusy(false); }
   }
 
-  async function askMarketingAssistant() {
-    if (assistantPrompt.trim().length < 8) {
-      setAssistantError("Give the assistant a little more detail (at least 8 characters).");
-      return;
-    }
-    setAssistantBusy(true);
-    setAssistantError("");
-    setAssistantAnswer("");
+  async function copyClaudeBrief() {
+    const campaign = selectedPost?.campaign || selectedPost?.title || "New Clarioft campaign";
+    const relatedPosts = selectedPost?.campaignId ? posts.filter((post) => post.campaignId === selectedPost.campaignId) : selectedPost ? [selectedPost] : [];
+    const context = [
+      "You are helping Clarioft Technologies, a Kenyan SME technology provider.",
+      "Brand: Clarioft Technologies. Tagline: Simplifying Business Through Technology.",
+      "Brand colours: teal #19C6B1 and deep navy #0B1725. Keep claims factual; do not invent customers, results, prices or capabilities.",
+      "Target market: Kenyan SMEs, initially Kiambu County and wholesale/retail businesses.",
+      "Develop practical, audience-specific social content. Return separate Facebook, Instagram, LinkedIn and TikTok adaptations where relevant. Include visual and short-video concepts only when useful.",
+      "Focus on qualified enquiries, not vanity metrics. Label assumptions and request missing product facts instead of inventing them.",
+      "",
+      "CAMPAIGN: " + campaign,
+      "SELECTED POST: " + (selectedPost?.title ?? "Not selected"),
+      "PLATFORMS: " + (selectedPost?.platforms.join(", ") || "Facebook, Instagram, LinkedIn, TikTok"),
+      "CURRENT CAPTION: " + (selectedPost?.caption || "No caption drafted yet."),
+      "RELATED POSTS: " + relatedPosts.map((post) => post.title + " [" + post.platforms.join(", ") + "]").join("; "),
+      "VERIFIED ANALYTICS: " + (analyticsSummary.length ? analyticsSummary.slice(0, 12).map((row) => row.reporting_date + " " + row.platform + " " + row.metric + "=" + row.total).join("; ") : "No verified metrics imported. Do not assume performance figures."),
+      "",
+      "Return: objective and audience; platform-specific copy; CTA; visual/image prompt; optional 20-30 second video script; simple measurement plan."
+    ].join("\n");
     try {
-      const result = await api<{ answer: string; model: string; mcp_connected: boolean; mcp_tools_used: string[]; context: { campaigns_included: number; posts_included: number; metric_groups_included: number }; requires_approval: boolean }>("/ai/assistant", {
-        method: "POST",
-        body: JSON.stringify({
-          prompt: assistantPrompt.trim(),
-          task: assistantTask,
-          campaign_id: selectedPost?.campaignId ?? null,
-          post_id: selectedPost?.id && !selectedPost.id.startsWith("new-") ? selectedPost.id : null,
-        }),
-      });
-      setAssistantAnswer(result.answer);
-      setAssistantModel(result.model);
-      setAssistantMcpConnected(result.mcp_connected);
-      setNotice("AI proposal ready. Review it before using any of its recommendations.");
-    } catch (err) {
-      setAssistantError(err instanceof Error ? err.message : "The AI assistant could not complete this request.");
-    } finally {
-      setAssistantBusy(false);
+      await navigator.clipboard.writeText(context);
+      setClaudeBriefCopied(true);
+      setNotice("Claude-ready campaign brief copied. Paste it into Claude, review the result, then bring approved copy back into the editor.");
+      window.setTimeout(() => setClaudeBriefCopied(false), 3500);
+    } catch {
+      setError("Clipboard access was blocked. Copy the campaign details manually.");
     }
-  }
-
-  function useAssistantAnswerAsCaption() {
-    if (!assistantAnswer.trim()) return;
-    if (assistantTask !== "content") {
-      setAssistantError("Only a content-generation response can be inserted into a post caption. Use the copy action for strategy and analysis.");
-      return;
-    }
-    if (!selectedPost) {
-      createDraft();
-      setNotice("Create a post draft, then apply the assistant's content.");
-      return;
-    }
-    updateSelected({ caption: assistantAnswer.trim().slice(0, 10000) });
-    document.getElementById("editor")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    setNotice("AI response copied into the selected draft locally. Save and review it before approval.");
   }
 
   async function importAnalyticsCsv() {
@@ -609,23 +583,25 @@ export default function MarketingStudioPage() {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      {sidebarOpen && <button className="sidebarScrim" type="button" aria-label="Close navigation" onClick={() => setSidebarOpen(false)} />}
+      <aside className={"sidebar" + (sidebarOpen ? " sidebarOpen" : "")}>
         <div className="brand"><Image className="brandMark" src="/brand/clarioft-mark.svg" alt="Clarioft Technologies logo" width={39} height={39} /><span><strong>CLARIOFT</strong><small>MARKETING STUDIO</small></span></div>
         <div className="workspaceLabel">WORKSPACE</div>
         <nav className="sideNav" aria-label="Marketing workspace">
-          <a className="activeNav" href="#overview"><span>▦</span> Overview</a>
-          <a href="#ai-assistant"><span>✦</span> AI Assistant</a>\n          <a href="#editor"><span>✎</span> Content studio</a>
-          <a href="#library"><span>▤</span> Content library</a>
-          <a href="#analytics"><span>⌁</span> Performance</a>
-          <a href="#social-connections"><span>◎</span> Social channels</a>
-          <a href="#workflow"><span>◷</span> Publishing activity</a>
+          <a className="activeNav" href="#overview" onClick={() => setSidebarOpen(false)}><span>▦</span> Overview</a>
+          <a href="#editor" onClick={() => setSidebarOpen(false)}><span>✎</span> Create & review</a>
+          <a href="#ai-assistant" onClick={() => setSidebarOpen(false)}><span>✦</span> Claude handoff</a>
+          <a href="#library" onClick={() => setSidebarOpen(false)}><span>▤</span> Saved content</a>
+          <a href="#analytics" onClick={() => setSidebarOpen(false)}><span>⌁</span> Performance</a>
+          <a href="#social-connections" onClick={() => setSidebarOpen(false)}><span>◎</span> Social channels</a>
+          <a href="#workflow" onClick={() => setSidebarOpen(false)}><span>◷</span> Publishing status</a>
         </nav>
         <div className="sidebarBottom"><span className="secureDot" /><div><strong>Private workspace</strong><small>Signed in as {user.email}</small></div></div>
       </aside>
 
       <main className="main" id="overview">
         <header className="topbar">
-          <div><span className="breadcrumb">Clarioft / Workspace /</span><strong>Marketing Studio</strong></div>
+          <div className="topbarLeft"><button className="menuToggle" type="button" aria-label="Open navigation" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(true)}>☰</button><span className="breadcrumb">Clarioft / Workspace /</span><strong>Marketing Studio</strong></div>
           <div className="topbarRight"><span className="modePill">DATABASE SYNC</span><button className="secondaryButton" onClick={signOut} disabled={busy}>Sign out</button><Image className="avatar" src="/brand/clarioft-mark.svg" alt="Clarioft" width={33} height={33} /></div>
         </header>
 
@@ -642,30 +618,22 @@ export default function MarketingStudioPage() {
             <article><span className="statIcon">▤</span><div><small>CONTENT ITEMS</small><strong>{posts.length.toString().padStart(2, "0")}</strong><span>Stored in database</span></div></article>
             <article><span className="statIcon">✎</span><div><small>DRAFTS</small><strong>{draftCount.toString().padStart(2, "0")}</strong><span>Awaiting review</span></div></article>
             <article><span className="statIcon">✓</span><div><small>APPROVED</small><strong>{approvedCount.toString().padStart(2, "0")}</strong><span>Revision approved</span></div></article>
-            <article><span className="statIcon">◎</span><div><small>CONNECTED CHANNELS</small><strong>00</strong><span>OAuth not configured</span></div></article>
+            <article><span className="statIcon">◎</span><div><small>CONNECTED CHANNELS</small><strong>{socialConnections?.providers.filter((provider) => provider.connection_count > 0).length ?? 0}</strong><span>Linked business channels</span></div></article>
           </section>
 
           <section className="assistantPanel" id="ai-assistant">
             <div className="assistantHeader">
-              <div><span className="eyebrow">CLAUDE-POWERED WORKSPACE</span><h2>AI Marketing Assistant</h2><p>Give Claude a task. It receives relevant campaign, content and imported analytics context from this workspace.</p></div>
-              <span className="assistantStatus">{aiReadiness?.claude_configured && aiReadiness?.mcp_configured ? "CLAUDE + MCP READY" : "SETUP REQUIRED · APPROVAL ON"}</span>
+              <div><span className="eyebrow">FREE MANUAL AI WORKFLOW</span><h2>Prepare a brief for Claude</h2><p>Copy your brand rules, selected post, campaign context and verified metrics. Paste the brief into Claude; no paid API key or MCP change is needed.</p></div>
+              <span className="assistantStatus">COPY → PASTE → REVIEW</span>
             </div>
-            <div className="assistantControls">
-              <label className="fieldLabel">WHAT SHOULD AI WORK ON?
-                <select value={assistantTask} onChange={(event) => setAssistantTask(event.target.value as AssistantTask)}>
-                  <option value="strategy">Marketing strategy</option><option value="campaign">Build a campaign plan</option><option value="content">Create social content</option><option value="analysis">Analyse performance</option><option value="general">Ask a marketing question</option>
-                </select>
-              </label>
-              <label className="fieldLabel">YOUR INSTRUCTION
-                <textarea rows={4} value={assistantPrompt} onChange={(event) => setAssistantPrompt(event.target.value)} placeholder="Example: Plan a 7-day campaign to get qualified demo enquiries from independent retail shops in Kiambu for Clarioft Retail ERP. Keep the claims factual and include Facebook, LinkedIn and TikTok variations." />
-              </label>
-              <div className="assistantActions"><span>{aiReadiness?.message ?? "Checking AI configuration…"} Context includes recent campaigns, posts and imported metrics. No records are changed automatically.</span><button className="primaryButton" type="button" onClick={askMarketingAssistant} disabled={assistantBusy || assistantPrompt.trim().length < 8}>{assistantBusy ? "Thinking…" : "Ask Claude →"}</button></div>
-              {assistantError && <p className="assistantError" role="alert">{assistantError}</p>}
-              {assistantAnswer && <div className="assistantResponse"><div className="assistantResponseHeading"><strong>Assistant proposal</strong><small>{assistantModel} · {assistantMcpConnected ? "MCP connected" : "MCP not confirmed"} · Review required</small></div><pre>{assistantAnswer}</pre><div className="assistantActions"><span>Nothing has been published or saved as an approved post. {aiReadiness?.model ?? "Claude model not configured"}.</span><button className="secondaryButton" type="button" onClick={useAssistantAnswerAsCaption} disabled={!selectedPost || assistantTask !== "content"}>Use response in selected post</button><button className="textButton" type="button" onClick={() => navigator.clipboard?.writeText(assistantAnswer)}>Copy response</button></div></div>}
+            <div className="assistantActions">
+              <span>Claude creates strategy, platform variations and creative prompts. You decide what returns to the editor; nothing is published automatically.</span>
+              <button className="primaryButton" type="button" onClick={copyClaudeBrief}>{claudeBriefCopied ? "Brief copied ✓" : "Copy brief for Claude →"}</button>
             </div>
           </section>
 
-          <section className="importPanel">
+          <details className="importPanel optionalPanel">
+            <summary className="optionalSummary"><span><small>OPTIONAL WORKFLOW</small><strong>Campaign templates & sector library</strong></span><span className="summaryHint">Open when planning a new campaign</span></summary>
             <div className="importPanelHeader"><div><span className="eyebrow">SECTOR-AWARE CAMPAIGNS</span><h2>Campaign templates</h2><p>Start with a sector-specific audience and problem framework. Review and replace the starter copy before importing.</p></div></div>
             <div className="platforms" aria-label="Sector campaign templates">
               {campaignTemplates.map((template) => <button className="platformButton" type="button" key={template.id} onClick={() => applyCampaignTemplate(template)}><span>✦</span>{template.name}<small>Use template</small></button>)}
@@ -687,12 +655,13 @@ export default function MarketingStudioPage() {
               {campaigns.filter((campaign) => sectorFilter === "all" || campaign.sector === sectorFilter).map((campaign) => <article className="postRow" key={campaign.id}><span className="postType">▤</span><span className="postInfo"><strong>{campaign.name}</strong><small>{campaign.sector ?? "Legacy / unclassified"} · {campaign.target_audience ?? "Audience not specified"}</small></span><span className="draftStatus">{campaign.status}</span></article>)}
               {!campaigns.some((campaign) => sectorFilter === "all" || campaign.sector === sectorFilter) && <p className="previewFootnote">No campaigns in this sector yet.</p>}
             </div>
-          </section>
+          </details>
 
-          <section className="importPanel">
+          <details className="importPanel optionalPanel">
+            <summary className="optionalSummary"><span><small>OPTIONAL WORKFLOW</small><strong>Import a campaign from ChatGPT</strong></span><span className="summaryHint">Open only when importing structured drafts</span></summary>
             <div className="importPanelHeader"><div><span className="eyebrow">CHATGPT CAMPAIGN HANDOFF</span><h2>Bring your AI-created content into Clarioft</h2><p>Create your campaign with ChatGPT, then import the structured package here. No API subscription or local AI model is needed.</p></div><button className="secondaryButton" type="button" onClick={() => setImportOpen((value) => !value)}>{importOpen ? "Close importer" : "Import campaign"}</button></div>
             {importOpen && <div className="importPanelBody"><label className="fieldLabel">CAMPAIGN JSON PACKAGE<textarea rows={10} value={importJson} onChange={(event) => setImportJson(event.target.value)} placeholder={'Paste the campaign JSON supplied by ChatGPT…'} /></label><div className="importActions"><span>Up to 20 posts per campaign. Imported posts remain drafts.</span><button className="primaryButton" type="button" onClick={importCampaign} disabled={busy || !importJson.trim()}>{busy ? "Importing…" : "Import drafts"}</button></div><button className="textButton" type="button" onClick={() => setImportJson(JSON.stringify({ name: "Clarioft weekly campaign", description: "A sample campaign created with ChatGPT.", posts: [{ title: "Business technology that works for you", caption: "Practical technology can make everyday business operations clearer and easier to manage. Talk to Clarioft Technologies about systems designed around your workflows.", platforms: ["Facebook", "LinkedIn"] }] }, null, 2))}>Load example package</button></div>}
-          </section>
+          </details>
 
           <section className="workspaceGrid" id="editor">
             <div className="editorPanel">
@@ -734,14 +703,15 @@ export default function MarketingStudioPage() {
           </section>
 
           <section className="libraryPanel socialConnectionsPanel" id="social-connections">
-            <div className="panelHeading"><div><span className="eyebrow">OFFICIAL PLATFORM AUTHORISATION</span><h2>Social account connections</h2><p>Connect business-owned accounts through each platform's official developer authorisation. This status panel does not accept passwords or access tokens.</p></div><span className="draftBadge">PUBLISHING OFF</span></div>
+            <div className="panelHeading"><div><span className="eyebrow">OFFICIAL PLATFORM AUTHORISATION</span><h2>Social account connections</h2><p>Connect business-owned accounts through each platform&apos;s official developer authorisation. This status panel does not accept passwords or access tokens.</p></div><span className="draftBadge">PUBLISHING OFF</span></div>
             <div className="socialProviderGrid">
               {(socialConnections?.providers ?? platforms.map((platform) => ({ platform, oauth_configured: false, connection_count: 0, connect_enabled: false, status: "checking", required_environment: [] }))).map((provider) => <article className="socialProviderCard" key={provider.platform}><div className="socialProviderTop"><strong>{provider.platform}</strong><span>{provider.connection_count ? provider.connection_count + " linked" : "Not connected"}</span></div><p>{provider.oauth_configured ? "Developer app credentials detected. OAuth flow still needs implementation and provider review." : "Developer app credentials and callback setup are still required."}</p><small>{provider.status === "ready_for_oauth_implementation" ? "Configuration detected · Connection flow pending" : "Setup required · Connection unavailable"}</small><button className="secondaryButton" type="button" disabled>Connect account (not enabled)</button></article>)}
             </div>
             <p className="previewFootnote">{socialConnections?.message ?? "Checking platform connection status…"}</p>
           </section>
 
-          <section className="libraryPanel analyticsPanel" id="analytics">
+          <details className="libraryPanel analyticsPanel optionalPanel" id="analytics">
+            <summary className="optionalSummary"><span><small>WEEKLY REVIEW</small><strong>Performance & learning</strong></span><span className="summaryHint">Open to import results and review metrics</span></summary>
             <div className="panelHeading"><div><span className="eyebrow">CAMPAIGN INTELLIGENCE</span><h2>Performance & learning</h2><p>Measure meaningful outcomes across channels and improve the next campaign using verified results.</p></div><span className="draftBadge">{analyticsReadiness?.enabled ? "CONNECTED" : "NOT CONNECTED"}</span></div>
             <div className="analyticsStatus"><div><span className="analyticsStatusDot" /><div><strong>{analyticsReadiness?.message ?? "Checking analytics readiness…"}</strong><small>{analyticsReadiness?.storage_ready ? "Analytics storage configured." : "No analytics records are stored. No figures are estimated or fabricated."}</small></div></div></div>
             <div className="analyticsImportPanel">
@@ -764,15 +734,16 @@ export default function MarketingStudioPage() {
             </div>
             <div className="analyticsFooter"><div><strong>Available sources</strong><small>Meta Business Suite · LinkedIn Page Analytics · TikTok Studio exports</small></div><span>Manual CSV ingestion active · Direct provider APIs pending</span></div>
             <p className="previewFootnote">Next learning loop: compare platform-specific content against reach, engagement and qualified enquiries. Treat small samples cautiously and record unavailable metrics separately from zero.</p>
-          </section>
+          </details>
 
-          <section className="libraryPanel" id="library">
+          <details className="libraryPanel optionalPanel" id="library">
+            <summary className="optionalSummary"><span><small>REFERENCE</small><strong>Saved content library · {posts.length} items</strong></span><span className="summaryHint">Open to find an earlier post</span></summary>
             <div className="panelHeading"><div><span className="eyebrow">YOUR CONTENT</span><h2>Draft library</h2></div><span className="libraryCount">{posts.length} items</span></div>
             <div className="postList">
               {posts.map((post) => <button type="button" key={post.id} className={post.id === selectedId ? "postRowActive" : "postRow"} onClick={() => selectPost(post.id)}><span className="postType">{post.mediaAssets.length ? "▧" : "Aa"}</span><span className="postInfo"><strong>{post.title || "Untitled post"}</strong><small>{post.campaign || "Unassigned campaign"} · {post.platforms.join(", ")} · {post.mediaAssets.length} media</small></span><span className={post.status === "approved" ? "approvedStatus" : post.status === "rejected" ? "rejectedStatus" : "draftStatus"}>{post.status}</span><span className="rowArrow">↗</span></button>)}
               {!posts.length && <p className="previewFootnote">No saved posts yet. Create a draft to begin.</p>}
             </div>
-          </section>
+          </details>
           <footer className="footer"><span>CLARIOFT TECHNOLOGIES</span><span>MARKETING STUDIO · CONNECTED WORKSPACE</span></footer>
         </div>
       </main>

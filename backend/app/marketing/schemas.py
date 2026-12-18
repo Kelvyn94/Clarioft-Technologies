@@ -9,6 +9,8 @@ Platform = Literal["Facebook", "Instagram", "LinkedIn", "TikTok"]
 class CampaignCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=500)
+    sector: str | None = Field(default=None, max_length=40)
+    target_audience: str | None = Field(default=None, max_length=120)
 
 
 class CampaignOut(BaseModel):
@@ -119,6 +121,8 @@ class CampaignBundlePost(BaseModel):
 class CampaignBundleCreate(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     description: str | None = Field(default=None, max_length=500)
+    sector: str | None = Field(default=None, max_length=40)
+    target_audience: str | None = Field(default=None, max_length=120)
     posts: list[CampaignBundlePost] = Field(min_length=1, max_length=20)
 
 

@@ -33,6 +33,8 @@ type StudioPost = {
   mediaAssets: MediaAsset[];
 };
 type AuthUser = { authenticated: boolean; email?: string | null };
+type CampaignTemplate = { id: string; name: string; sector: string; target_audience: string; objective: string; problem_angles: string[]; formats: string[]; platforms: Platform[] };
+type CampaignSummary = { id: string; name: string; sector: string | null; target_audience: string | null; description: string | null; status: string };
 
 const platforms: Platform[] = ["Facebook", "Instagram", "LinkedIn", "TikTok"];
 
@@ -87,6 +89,9 @@ export default function MarketingStudioPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [posts, setPosts] = useState<StudioPost[]>([]);
+  const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
+  const [campaignTemplates, setCampaignTemplates] = useState<CampaignTemplate[]>([]);
+  const [sectorFilter, setSectorFilter] = useState("all");
   const [selectedId, setSelectedId] = useState("");
   const [selectedPost, setSelectedPost] = useState<StudioPost | null>(null);
   const [hydrated, setHydrated] = useState(false);
@@ -108,7 +113,13 @@ export default function MarketingStudioPage() {
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
     setUser(auth);
-    const rows = await api<ApiPost[]>("/posts");
+    const [rows, campaignRows, templateRows] = await Promise.all([
+      api<ApiPost[]>("/posts"),
+      api<CampaignSummary[]>("/campaigns"),
+      api<CampaignTemplate[]>("/campaign-templates"),
+    ]);
+    setCampaigns(campaignRows);
+    setCampaignTemplates(templateRows);
     const mapped = rows.map(fromApi);
     setPosts(mapped);
     setSelectedId((current) => mapped.some((post) => post.id === current) ? current : mapped[0]?.id ?? "");
@@ -126,8 +137,14 @@ export default function MarketingStudioPage() {
       .then(async (auth) => {
         if (!active) return;
         setUser(auth);
-        const rows = await api<ApiPost[]>("/posts");
+        const [rows, campaignRows, templateRows] = await Promise.all([
+          api<ApiPost[]>("/posts"),
+          api<CampaignSummary[]>("/campaigns"),
+          api<CampaignTemplate[]>("/campaign-templates"),
+        ]);
         if (!active) return;
+        setCampaigns(campaignRows);
+        setCampaignTemplates(templateRows);
         const mapped = rows.map(fromApi);
         setPosts(mapped);
         setSelectedId(mapped[0]?.id ?? "");
@@ -245,11 +262,27 @@ export default function MarketingStudioPage() {
     }
   }
 
+  function applyCampaignTemplate(template: CampaignTemplate) {
+    setImportJson(JSON.stringify({
+      name: template.name,
+      description: `Objective: ${template.objective}. Problem angles: ${template.problem_angles.join("; ")}.`,
+      sector: template.sector,
+      target_audience: template.target_audience,
+      posts: [{
+        title: `[Draft title] ${template.name}`,
+        caption: `[Replace with researched, verified copy for: ${template.problem_angles[0]}]`,
+        platforms: template.platforms,
+      }],
+    }, null, 2));
+    setImportOpen(true);
+    setNotice(`Loaded the ${template.name} starter. Refine the post content before importing.`);
+  }
+
   async function importCampaign() {
     setBusy(true);
     setError("");
     try {
-      const parsed = JSON.parse(importJson) as { name?: string; description?: string; posts?: Array<{ title?: string; caption?: string; platforms?: Platform[] }> };
+      const parsed = JSON.parse(importJson) as { name?: string; description?: string; sector?: string; target_audience?: string; posts?: Array<{ title?: string; caption?: string; platforms?: Platform[] }> };
       if (!parsed.name || !Array.isArray(parsed.posts) || parsed.posts.length < 1 || parsed.posts.length > 20) {
         throw new Error("The package needs a campaign name and between 1 and 20 posts.");
       }
@@ -260,6 +293,8 @@ export default function MarketingStudioPage() {
         }
       }
       const imported = await api<{ campaign_name: string; posts: ApiPost[] }>("/campaigns/import", { method: "POST", body: JSON.stringify(parsed) });
+      const [createdCampaigns, createdTemplates] = await Promise.all([api<CampaignSummary[]>("/campaigns"), api<CampaignTemplate[]>("/campaign-templates")]);
+      setCampaigns(createdCampaigns); setCampaignTemplates(createdTemplates);
       const created = imported.posts.map(fromApi);
       setPosts((current) => [...created, ...current]);
       setSelectedPost(created[0]);
@@ -466,6 +501,30 @@ export default function MarketingStudioPage() {
             <article><span className="statIcon">✎</span><div><small>DRAFTS</small><strong>{draftCount.toString().padStart(2, "0")}</strong><span>Awaiting review</span></div></article>
             <article><span className="statIcon">✓</span><div><small>APPROVED</small><strong>{approvedCount.toString().padStart(2, "0")}</strong><span>Revision approved</span></div></article>
             <article><span className="statIcon">◎</span><div><small>CONNECTED CHANNELS</small><strong>00</strong><span>OAuth not configured</span></div></article>
+          </section>
+
+          <section className="importPanel">
+            <div className="importPanelHeader"><div><span className="eyebrow">SECTOR-AWARE CAMPAIGNS</span><h2>Campaign templates</h2><p>Start with a sector-specific audience and problem framework. Review and replace the starter copy before importing.</p></div></div>
+            <div className="platforms" aria-label="Sector campaign templates">
+              {campaignTemplates.map((template) => <button className="platformButton" type="button" key={template.id} onClick={() => applyCampaignTemplate(template)}><span>✦</span>{template.name}<small>Use template</small></button>)}
+            </div>
+            <div className="fieldLabel" style={{ marginTop: 18 }}>CAMPAIGN LIBRARY · FILTER BY SECTOR
+              <select value={sectorFilter} onChange={(event) => setSectorFilter(event.target.value)}>
+                <option value="all">All sectors</option>
+                <option value="retail_wholesale">Retail & wholesale</option>
+                <option value="healthcare">Healthcare / clinics</option>
+                <option value="education">Schools & education</option>
+                <option value="hardware">Hardware</option>
+                <option value="agriculture">Agriculture / agrovets</option>
+                <option value="professional_services">Professional services</option>
+                <option value="general_sme">General SMEs</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div className="postList">
+              {campaigns.filter((campaign) => sectorFilter === "all" || campaign.sector === sectorFilter).map((campaign) => <article className="postRow" key={campaign.id}><span className="postType">▤</span><span className="postInfo"><strong>{campaign.name}</strong><small>{campaign.sector ?? "Legacy / unclassified"} · {campaign.target_audience ?? "Audience not specified"}</small></span><span className="draftStatus">{campaign.status}</span></article>)}
+              {!campaigns.some((campaign) => sectorFilter === "all" || campaign.sector === sectorFilter) && <p className="previewFootnote">No campaigns in this sector yet.</p>}
+            </div>
           </section>
 
           <section className="importPanel">

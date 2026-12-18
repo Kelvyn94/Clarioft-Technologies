@@ -493,3 +493,58 @@ def test_mcp_attaches_standalone_canva_asset_without_share_url(client, monkeypat
     assert payload["external_asset_id"] == "VAHeElI1KmE"
     assert payload["share_url"] is None
     assert payload["metadata"]["aspect_ratio"] == "768:1344"
+
+
+def test_mcp_campaign_bundle_persists_sector_and_target_audience(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {
+        "Authorization": "Bearer test-secret-token-long-enough-0123456789",
+        "Accept": "application/json, text/event-stream",
+    }
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0", "id": 101, "method": "tools/call",
+        "params": {"name": "create_campaign_bundle", "arguments": {
+            "name": "Retail stock visibility",
+            "description": "Practical stock-control education for Kenyan SMEs.",
+            "sector": "retail_wholesale",
+            "target_audience": "Independent retailers and wholesalers",
+            "posts": [
+                {"title": "Know what is in stock", "caption": "A useful draft for retail teams.", "platforms": ["Facebook"]},
+                {"title": "Bulk stock visibility", "caption": "A useful draft for wholesale teams.", "platforms": ["LinkedIn"]},
+            ],
+        }},
+    })
+    assert response.status_code == 200
+    payload = json.loads(response.json()["result"]["content"][0]["text"])
+    assert payload["sector"] == "retail_wholesale"
+    assert payload["target_audience"] == "Independent retailers and wholesalers"
+    assert payload["description"] == "Practical stock-control education for Kenyan SMEs."
+    assert payload["saved_as"] == "draft"
+    assert all(item["status"] == "draft" for item in payload["posts"])
+
+
+def test_rest_campaign_sector_metadata_filter_and_templates(client):
+    csrf = login(client)
+    headers = {"X-CSRF-Token": csrf}
+    created = client.post("/api/marketing/campaigns", headers=headers, json={
+        "name": "Clinic workflow education",
+        "description": "Practical administrative workflow content.",
+        "sector": "healthcare",
+        "target_audience": "Clinic administrators",
+    })
+    assert created.status_code == 201
+    assert created.json()["sector"] == "healthcare"
+    assert created.json()["target_audience"] == "Clinic administrators"
+    assert created.json()["description"] == "Practical administrative workflow content."
+
+    filtered = client.get("/api/marketing/campaigns?sector=healthcare")
+    assert filtered.status_code == 200
+    assert any(item["id"] == created.json()["id"] for item in filtered.json())
+    assert client.get("/api/marketing/campaigns?sector=education").json() == []
+
+    templates = client.get("/api/marketing/campaign-templates")
+    assert templates.status_code == 200
+    assert {item["sector"] for item in templates.json()} >= {
+        "retail_wholesale", "healthcare", "education", "hardware",
+        "agriculture", "professional_services", "general_sme",
+    }

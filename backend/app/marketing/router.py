@@ -12,6 +12,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.marketing.database import get_db
+from app.marketing.campaign_metadata import decode_campaign_description, encode_campaign_description
+from app.marketing.campaign_templates import list_campaign_templates
 from app.marketing.models import MarketingApproval, MarketingAuditEvent, MarketingCampaign, MarketingMediaAsset, MarketingPost, MarketingSession
 from app.marketing.schemas import AuthStatus, CampaignBundleCreate, CampaignCreate, CampaignOut, CaptionGenerateRequest, CaptionGenerateResponse, LoginRequest, MediaAssetCreate, PostCreate, PostOut, PostUpdate
 from app.marketing.media import media_out, validate_canva_preview_url, validate_canva_url
@@ -119,23 +121,44 @@ def logout(request: Request, response: Response, db: DB):
     return AuthStatus(authenticated=False)
 
 
-@router.get("/campaigns", response_model=list[CampaignOut])
-def list_campaigns(request: Request, db: DB):
+@router.get("/campaigns")
+def list_campaigns(request: Request, db: DB, sector: str | None = None):
     _session(request, db)
-    return list(db.scalars(select(MarketingCampaign).order_by(MarketingCampaign.updated_at.desc())))
+    rows = db.scalars(select(MarketingCampaign).order_by(MarketingCampaign.updated_at.desc())).all()
+    campaigns = []
+    for row in rows:
+        metadata = decode_campaign_description(row.description)
+        if sector and metadata["sector"] != sector:
+            continue
+        campaigns.append({
+            "id": row.id, "name": row.name, **metadata, "status": row.status,
+            "created_at": row.created_at, "updated_at": row.updated_at,
+        })
+    return campaigns
 
 
-@router.post("/campaigns", response_model=CampaignOut, status_code=status.HTTP_201_CREATED)
+@router.get("/campaign-templates")
+def get_campaign_templates(request: Request, db: DB):
+    _session(request, db)
+    return list_campaign_templates()
+
+
+@router.post("/campaigns", status_code=status.HTTP_201_CREATED)
 def create_campaign(payload: CampaignCreate, request: Request, db: DB):
     actor = _session(request, db)
     _require_csrf(request, actor)
-    campaign = MarketingCampaign(name=payload.name.strip(), description=payload.description)
+    try:
+        stored_description = encode_campaign_description(payload.description, payload.sector, payload.target_audience)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    metadata = decode_campaign_description(stored_description)
+    campaign = MarketingCampaign(name=payload.name.strip(), description=stored_description)
     db.add(campaign)
     db.flush()
     _audit(db, actor.admin_email, "campaign.created", "campaign", campaign.id)
     db.commit()
     db.refresh(campaign)
-    return campaign
+    return {"id": campaign.id, "name": campaign.name, **metadata, "status": campaign.status, "created_at": campaign.created_at, "updated_at": campaign.updated_at}
 
 
 @router.post("/campaigns/import", status_code=status.HTTP_201_CREATED)
@@ -143,7 +166,12 @@ def import_campaign_bundle(payload: CampaignBundleCreate, request: Request, db: 
     actor = _session(request, db)
     _require_csrf(request, actor)
     try:
-        campaign = MarketingCampaign(name=payload.name.strip(), description=payload.description)
+        try:
+            stored_description = encode_campaign_description(payload.description, payload.sector, payload.target_audience)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        metadata = decode_campaign_description(stored_description)
+        campaign = MarketingCampaign(name=payload.name.strip(), description=stored_description)
         db.add(campaign)
         db.flush()
         created = []
@@ -156,7 +184,7 @@ def import_campaign_bundle(payload: CampaignBundleCreate, request: Request, db: 
         db.commit()
         for post in created:
             db.refresh(post)
-        return {"campaign_id": campaign.id, "campaign_name": campaign.name, "posts": [_post_out(post) for post in created], "saved_as": "draft"}
+        return {"campaign_id": campaign.id, "campaign_name": campaign.name, **metadata, "posts": [_post_out(post) for post in created], "saved_as": "draft"}
     except Exception:
         db.rollback()
         raise

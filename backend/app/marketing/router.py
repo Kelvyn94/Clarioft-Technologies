@@ -2,6 +2,8 @@ import hashlib
 import hmac
 import os
 import secrets
+
+import httpx
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
@@ -11,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.marketing.database import get_db
 from app.marketing.models import MarketingApproval, MarketingAuditEvent, MarketingCampaign, MarketingPost, MarketingSession
-from app.marketing.schemas import AuthStatus, CampaignCreate, CampaignOut, LoginRequest, PostCreate, PostOut, PostUpdate
+from app.marketing.schemas import AuthStatus, CampaignCreate, CampaignOut, CaptionGenerateRequest, CaptionGenerateResponse, LoginRequest, PostCreate, PostOut, PostUpdate
 
 router = APIRouter(prefix="/api/marketing", tags=["Marketing Studio"])
 DB = Annotated[Session, Depends(get_db)]
@@ -206,6 +208,60 @@ def approve_post(post_id: str, request: Request, db: DB):
     db.commit()
     db.refresh(post)
     return _post_out(post)
+
+
+@router.get("/ai/status")
+def ai_status(request: Request, db: DB):
+    _session(request, db)
+    model = os.getenv("MARKETING_OLLAMA_MODEL", "").strip()
+    return {
+        "configured": bool(model),
+        "provider": "Ollama (local)",
+        "model": model or None,
+        "message": "Local model configured." if model else "No local model is installed/configured yet.",
+    }
+
+
+@router.post("/ai/generate-caption", response_model=CaptionGenerateResponse)
+def generate_caption(payload: CaptionGenerateRequest, request: Request, db: DB):
+    actor = _session(request, db)
+    _require_csrf(request, actor)
+    model = os.getenv("MARKETING_OLLAMA_MODEL", "").strip()
+    ollama_url = os.getenv("MARKETING_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+    if not model:
+        raise HTTPException(status_code=503, detail="Local AI is not configured. Install a model in Ollama and set MARKETING_OLLAMA_MODEL in the local backend environment.")
+
+    platform_guidance = {
+        "Facebook": "Write a conversational, useful Facebook post with a clear opening and readable paragraphs.",
+        "Instagram": "Write a concise Instagram caption with a strong first line and relevant, restrained hashtags.",
+        "LinkedIn": "Write a professional LinkedIn post with an insight-led opening and practical business value.",
+        "TikTok": "Write a short TikTok caption with a clear hook and natural call to action.",
+    }
+    instructions = "\n".join(platform_guidance[item] for item in payload.platforms)
+    prompt = (
+        "You are the marketing copywriter for Clarioft Technologies, a Kenyan business technology company. "
+        "Brand promise: Simplifying Business Through Technology. Be truthful, specific, useful and locally relevant. "
+        "Do not invent clients, testimonials, statistics, guarantees, prices or product capabilities. "
+        "Return only the proposed caption, no explanation.\n\n"
+        f"Tone: {payload.tone}.\nPlatforms: {', '.join(payload.platforms)}.\n"
+        f"Platform guidance: {instructions}\nBrief: {payload.brief}\n"
+        f"Call to action: {payload.call_to_action or 'Use a gentle, relevant invitation.'}"
+    )
+    try:
+        response = httpx.post(
+            f"{ollama_url}/api/generate",
+            json={"model": model, "prompt": prompt, "stream": False},
+            timeout=90.0,
+        )
+        response.raise_for_status()
+        caption = response.json().get("response", "").strip()
+    except httpx.HTTPError:
+        raise HTTPException(status_code=503, detail="The local AI service is unavailable. Start Ollama and check the configured model.")
+    if not caption:
+        raise HTTPException(status_code=502, detail="The local AI model returned an empty caption.")
+    _audit(db, actor.admin_email, "ai.caption_generated", "content", None, {"model": model, "platforms": payload.platforms})
+    db.commit()
+    return CaptionGenerateResponse(caption=caption[:10000], model=model)
 
 
 @router.get("/connections")

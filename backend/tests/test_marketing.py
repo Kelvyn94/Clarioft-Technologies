@@ -143,3 +143,36 @@ def test_duplicate_platforms_are_rejected(client):
         headers={"X-CSRF-Token": csrf},
     )
     assert response.status_code == 422
+
+
+def test_ai_caption_generation_requires_authentication(client):
+    response = client.post(
+        "/api/marketing/ai/generate-caption",
+        json={"brief": "Explain the value of a simple retail POS system.", "platforms": ["Facebook"]},
+    )
+    assert response.status_code == 401
+
+
+def test_ai_caption_generation_requires_local_model_configuration(client, monkeypatch):
+    monkeypatch.delenv("MARKETING_OLLAMA_MODEL", raising=False)
+    csrf = login(client)
+    response = client.post(
+        "/api/marketing/ai/generate-caption",
+        json={"brief": "Explain the value of a simple retail POS system.", "platforms": ["Facebook"]},
+        headers={"X-CSRF-Token": csrf},
+    )
+    assert response.status_code == 503
+    assert "Local AI is not configured" in response.json()["detail"]
+
+
+def test_ai_status_requires_authentication(client):
+    assert client.get("/api/marketing/ai/status").status_code == 401
+
+
+def test_ai_status_reports_local_model_unconfigured(client, monkeypatch):
+    monkeypatch.delenv("MARKETING_OLLAMA_MODEL", raising=False)
+    login(client)
+    response = client.get("/api/marketing/ai/status")
+    assert response.status_code == 200
+    assert response.json()["configured"] is False
+    assert response.json()["provider"] == "Ollama (local)"

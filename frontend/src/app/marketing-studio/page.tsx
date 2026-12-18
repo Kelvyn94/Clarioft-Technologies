@@ -89,11 +89,19 @@ export default function MarketingStudioPage() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("Connecting to your secure workspace…");
   const [error, setError] = useState("");
+  const [aiBrief, setAiBrief] = useState("");
+  const [aiTone, setAiTone] = useState("Professional");
+  const [aiCallToAction, setAiCallToAction] = useState("");
+  const [aiConfigured, setAiConfigured] = useState(false);
+  const [aiStatusMessage, setAiStatusMessage] = useState("Checking local AI availability…");
 
   const loadWorkspace = useCallback(async () => {
     const auth = await api<AuthUser>("/auth/me");
     setUser(auth);
     const rows = await api<ApiPost[]>("/posts");
+    const aiStatus = await api<{ configured: boolean; message: string }>("/ai/status");
+    setAiConfigured(aiStatus.configured);
+    setAiStatusMessage(aiStatus.message);
     const mapped = rows.map(fromApi);
     setPosts(mapped);
     setSelectedId((current) => mapped.some((post) => post.id === current) ? current : mapped[0]?.id ?? "");
@@ -112,7 +120,10 @@ export default function MarketingStudioPage() {
         if (!active) return;
         setUser(auth);
         const rows = await api<ApiPost[]>("/posts");
+        const aiStatus = await api<{ configured: boolean; message: string }>("/ai/status");
         if (!active) return;
+        setAiConfigured(aiStatus.configured);
+        setAiStatusMessage(aiStatus.message);
         const mapped = rows.map(fromApi);
         setPosts(mapped);
         setSelectedId(mapped[0]?.id ?? "");
@@ -224,6 +235,32 @@ export default function MarketingStudioPage() {
       setNotice("Saved to the Clarioft Marketing database.");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not save this post.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function generateCaption() {
+    if (!selectedPost) return;
+    if (aiBrief.trim().length < 10) {
+      setError("Describe the post idea in at least 10 characters before generating.");
+      return;
+    }
+    if (!selectedPost.platforms.length) {
+      setError("Select at least one platform before generating content.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api<{ caption: string; model: string }>("/ai/generate-caption", {
+        method: "POST",
+        body: JSON.stringify({ brief: aiBrief.trim(), platforms: selectedPost.platforms, tone: aiTone, call_to_action: aiCallToAction.trim() || null }),
+      });
+      updateSelected({ caption: result.caption });
+      setNotice(`AI draft generated with ${result.model}. Review and save it before approval.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not generate a caption.");
     } finally {
       setBusy(false);
     }
@@ -375,7 +412,14 @@ export default function MarketingStudioPage() {
                 <div className="platforms" id="channels">
                   {platforms.map((platform) => <button type="button" key={platform} onClick={() => togglePlatform(platform)} className={selectedPost.platforms.includes(platform) ? "platformSelected" : "platformButton"} aria-pressed={selectedPost.platforms.includes(platform)}><span>{platformInitial(platform)}</span>{platform}<small>{selectedPost.platforms.includes(platform) ? "Selected" : "Select"}</small></button>)}
                 </div>
-                <label className="fieldLabel">CAPTION<textarea value={selectedPost.caption} onChange={(event) => updateSelected({ caption: event.target.value })} rows={9} placeholder="Write a useful, honest message for your audience..." /></label>
+                <section className="aiComposer" aria-label="AI content assistant">
+                  <div className="aiComposerHeading"><div><span className="eyebrow">CONTENT ASSISTANT</span><strong>Draft with local AI</strong></div><span className={aiConfigured ? "aiLocalBadge aiReady" : "aiLocalBadge aiUnavailable"}>{aiConfigured ? "LOCAL MODEL READY" : "AI NOT CONNECTED"}</span></div>
+                  <label className="fieldLabel">WHAT SHOULD THIS POST COMMUNICATE?<textarea value={aiBrief} onChange={(event) => setAiBrief(event.target.value)} rows={3} placeholder="Example: Explain how a simple POS system helps a small shop track stock and daily sales." /></label>
+                  <div className="aiOptions"><label className="fieldLabel">TONE<select value={aiTone} onChange={(event) => setAiTone(event.target.value)}><option>Professional</option><option>Friendly</option><option>Educational</option><option>Persuasive</option></select></label><label className="fieldLabel">CALL TO ACTION<input value={aiCallToAction} onChange={(event) => setAiCallToAction(event.target.value)} placeholder="e.g. Message us to discuss your needs" /></label></div>
+                  <button type="button" className="aiGenerateButton" onClick={generateCaption} disabled={busy || !aiConfigured || !aiBrief.trim() || !selectedPost.platforms.length}>{busy ? "Working…" : "✦ Generate caption"}</button>
+                  <p className="aiComposerHint">{aiStatusMessage} Generated copy is only a draft. Check every claim, edit it and save it yourself. No content is published automatically.</p>
+                </section>
+                <label className="fieldLabel">CAPTION<textarea value={selectedPost.caption} onChange={(event) => updateSelected({ caption: event.target.value })} rows={9} placeholder="Your reviewed caption will appear here..." /></label>
                 <div className="editorFooter"><span>Revision {selectedPost.revision} · changes must be saved before approval</span><button className="secondaryButton" onClick={saveSelected} disabled={busy}>{busy ? "Saving…" : "Save draft"}</button></div>
                 <div className="approvalRow"><div><strong>Review before publishing</strong><small>Approval records your review only. It does not publish the post.</small></div><button className="approveButton" onClick={approveSelected} disabled={busy || selectedPost.id.startsWith("new-")}>✓ Approve content</button></div>
               </> : <div className="emptyState"><h3>Your content library is ready.</h3><p>Create your first draft to start planning a campaign.</p><button className="primaryButton" onClick={createDraft}>＋ Create your first post</button></div>}

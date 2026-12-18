@@ -71,3 +71,22 @@ class LoginRequest(BaseModel):
 class AuthStatus(BaseModel):
     authenticated: bool
     email: str | None = None
+
+
+class CaptionGenerateRequest(BaseModel):
+    brief: str = Field(min_length=10, max_length=1200)
+    platforms: list[Platform] = Field(min_length=1, max_length=4)
+    tone: Literal["Professional", "Friendly", "Educational", "Persuasive"] = "Professional"
+    call_to_action: str | None = Field(default=None, max_length=180)
+
+    @field_validator("platforms")
+    @classmethod
+    def unique_platforms(cls, value):
+        if len(value) != len(set(value)):
+            raise ValueError("Each platform may only be selected once.")
+        return value
+
+
+class CaptionGenerateResponse(BaseModel):
+    caption: str
+    model: str

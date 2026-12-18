@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 
 type Platform = "Facebook" | "Instagram" | "LinkedIn" | "TikTok";
@@ -17,6 +17,22 @@ type StudioPost = {
 };
 
 const platforms: Platform[] = ["Facebook", "Instagram", "LinkedIn", "TikTok"];
+const STORAGE_KEY = "clarioft-marketing-studio-drafts-v1";
+
+function isStoredPost(value: unknown): value is StudioPost {
+  if (!value || typeof value !== "object") return false;
+  const post = value as Record<string, unknown>;
+  return (
+    typeof post.id === "string" &&
+    typeof post.title === "string" &&
+    typeof post.campaign === "string" &&
+    typeof post.caption === "string" &&
+    Array.isArray(post.platforms) &&
+    post.platforms.every((item) => platforms.includes(item as Platform)) &&
+    (post.status === "Draft" || post.status === "Approved") &&
+    typeof post.updatedAt === "string"
+  );
+}
 
 const starterPost: StudioPost = {
   id: "welcome-post",
@@ -36,7 +52,38 @@ function platformInitial(platform: Platform) {
 export default function MarketingStudioPage() {
   const [posts, setPosts] = useState<StudioPost[]>([starterPost]);
   const [selectedId, setSelectedId] = useState(starterPost.id);
-  const [notice, setNotice] = useState("Local prototype — drafts remain in this browser session only.");
+  const [hydrated, setHydrated] = useState(false);
+  const [notice, setNotice] = useState("Drafts save automatically on this device.");
+
+  useEffect(() => {
+    const restoreTimer = window.setTimeout(() => {
+      try {
+        const saved = window.localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed: unknown = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0 && parsed.every(isStoredPost)) {
+            setPosts(parsed);
+            setSelectedId(parsed[0].id);
+            setNotice("Your drafts were restored from this browser.");
+          }
+        }
+      } catch {
+        setNotice("Saved drafts could not be read. A fresh local workspace is available.");
+      } finally {
+        setHydrated(true);
+      }
+    }, 0);
+    return () => window.clearTimeout(restoreTimer);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(posts));
+    } catch {
+      // Keep the editor usable if browser storage is unavailable or full.
+    }
+  }, [posts, hydrated]);
 
   const selectedPost = useMemo(
     () => posts.find((post) => post.id === selectedId) ?? posts[0],
@@ -119,14 +166,14 @@ export default function MarketingStudioPage() {
         </nav>
         <div className={"sidebarBottom"}>
           <span className={"secureDot"} />
-          <div><strong>Safe preview mode</strong><small>No posts are sent to social media.</small></div>
+          <div><strong>Safe preview mode</strong><small>Drafts stay in this browser. No posts are published.</small></div>
         </div>
       </aside>
 
       <main className={"main"} id="overview">
         <header className={"topbar"}>
           <div><span className={"breadcrumb"}>Clarioft / Workspace /</span><strong>Marketing Studio</strong></div>
-          <div className={"topbarRight"}><span className={"modePill"}>LOCAL PREVIEW</span><span className={"avatar"}>C</span></div>
+          <div className={"topbarRight"}><span className={"modePill"}>LOCAL AUTOSAVE</span><span className={"avatar"}>C</span></div>
         </header>
 
         <div className={"content"}>
@@ -163,7 +210,7 @@ export default function MarketingStudioPage() {
                 ))}
               </div>
               <label className={"fieldLabel"}>CAPTION<textarea value={selectedPost.caption} onChange={(event) => updateSelected({ caption: event.target.value })} rows={9} placeholder="Write a useful, honest message for your audience..." /></label>
-              <div className={"editorFooter"}><span>{selectedPost.caption.length} characters · edits return approved posts to draft</span><button className={"secondaryButton"} onClick={() => setNotice("Draft is kept in this browser session. Persistent storage will be added with the secured backend.")}>Keep in session</button></div>
+              <div className={"editorFooter"}><span>{selectedPost.caption.length} characters · edits return approved posts to draft</span><button className={"secondaryButton"} onClick={() => setNotice("Drafts are saved automatically on this device. Server sync is not enabled yet.")}>Saved locally</button></div>
               <div className={"approvalRow"}><div><strong>Review before publishing</strong><small>Approval records your review only. It does not publish the post.</small></div><button className={"approveButton"} onClick={approveSelected}>✓ Approve content</button></div>
             </div>
 

@@ -1,91 +1,70 @@
-# Clarioft Marketing Studio — Backend Implementation Plan
+# Clarioft Marketing Studio — Backend Implementation
 
-**Status:** Design proposal only. No database migration, production data change, social connection, or publishing action has been performed.
+**Status:** Local foundation implemented and tested. Not deployed. No production database has been changed. Social OAuth and publishing remain disabled.
 
-## Current baseline
+## Architecture decision
+
+Marketing Studio is a first-party Clarioft workspace inside the Clarioft website. Its code is a reusable module in Clarioft's internal module library, but the current deployment is for Clarioft's own organization only. A future customer-facing module catalogue and multi-tenant workspace model will be designed separately; customer data must not share an unscoped workspace.
+
+## Implemented locally
 
 - Frontend: Next.js 16.4.6 / React 19.
-- API: FastAPI.
-- The current API exposes website enquiry submission and a health check.
-- The repository README describes PostgreSQL, but the current backend has no database engine/session/models or Marketing Studio routes.
-- Marketing Studio currently supports local draft editing, channel selection, preview, and a client-side approval label.
-- Browser autosave is a convenience for non-sensitive draft content only. It is not account-backed storage and does not sync across devices.
+- API: FastAPI with a same-origin Next.js rewrite at `/api/marketing/*`.
+- Database: dedicated local SQLite development database, `backend/marketing_studio_local.db`.
+- Migration: Alembic revision `20261218_01`, applied locally.
+- Tables: `marketing_campaigns`, `marketing_posts`, `marketing_sessions`, `marketing_approvals`, `marketing_connections`, `marketing_publish_jobs`, and `marketing_audit_events`.
+- Authentication: administrator email plus PBKDF2 password hash, random hashed session token, HttpOnly session cookie, and CSRF validation for state-changing requests.
+- Content: create/list/read/update posts and create/list campaigns.
+- Governance: approval record is tied to the current revision; editing a post increments its revision and clears the current approval.
+- Audit: login, logout, campaign creation, post creation, post update and approval events are recorded.
+- Safety: publishing endpoint is intentionally disabled and returns HTTP 501. Connection endpoint reports integrations disabled without returning token data.
+- Frontend: login, database-backed draft library, campaign association, explicit save, approval and sign-out.
 
-## Proposed delivery sequence
+## Current API routes
 
-1. **Authentication and authorization**
-   - Protect the Marketing Studio behind an authenticated Clarioft administrator account.
-   - Enforce authorization in FastAPI, not only in the frontend.
-   - Use secure, HTTP-only, SameSite cookies or a vetted OAuth/OIDC session approach.
-   - Add CSRF protection where cookie-based state-changing requests are used.
-   - No social credentials are entered into the application directly.
-
-2. **Persistent content management**
-   - Store campaign drafts and platform-specific content in PostgreSQL.
-   - Validate all fields and platform names on the server.
-   - Add ownership/workspace scoping to every read and write.
-   - Keep the current contact-enquiry API contract unchanged.
-
-3. **Approval governance**
-   - Store an immutable approval record linked to the exact post revision.
-   - Any content, media, or destination change invalidates the previous approval.
-   - Publishing endpoints must reject unapproved or outdated revisions.
-   - Record actor, timestamp, action, and result in an audit trail.
-
-4. **Social account connections**
-   - Use official OAuth flows for each platform.
-   - Validate OAuth state and redirect URIs; request the minimum required scopes.
-   - Encrypt access and refresh tokens at rest using a managed secret/key service.
-   - Never expose provider tokens to browser JavaScript or logs.
-   - Show connection status and granted permissions without displaying token values.
-
-5. **Publishing orchestration**
-   - Queue each platform destination independently.
-   - Use unique idempotency keys to prevent duplicate posts on retries.
-   - Track queued, processing, published, failed, and needs-attention states.
-   - Store provider post IDs and sanitized error details.
-   - Do not publish automatically: require an explicit, authenticated user action.
-
-6. **Operational readiness**
-   - Add unit and integration tests for authorization, approval invalidation, token handling, retries, and audit events.
-   - Add structured logs, health checks, rate limits, backups, and operational alerts.
-   - Test in provider sandbox/developer environments before enabling any real publishing.
-
-## Proposed data model for approval
-
-| Table | Purpose |
-|---|---|
-| `marketing_posts` | Campaign, title, base caption, owner, timestamps, current revision |
-| `marketing_post_targets` | One row per destination platform, platform-specific caption and media metadata |
-| `marketing_approvals` | Approval tied to an exact content revision and approving user |
-| `marketing_connections` | Provider account identity, scopes, encrypted tokens, expiry and connection status |
-| `marketing_publish_jobs` | Per-platform publish attempts, idempotency key, provider ID and result |
-| `marketing_audit_events` | Append-only record of content, approval, connection and publishing actions |
-
-All records should be scoped to an authenticated workspace/owner. Token material must be encrypted and excluded from API responses, logs, exports and analytics.
-
-## Proposed API surface
-
+- `POST /api/marketing/auth/login`
+- `GET /api/marketing/auth/me`
+- `POST /api/marketing/auth/logout`
+- `GET /api/marketing/campaigns`
+- `POST /api/marketing/campaigns`
 - `GET /api/marketing/posts`
 - `POST /api/marketing/posts`
 - `GET /api/marketing/posts/{post_id}`
 - `PATCH /api/marketing/posts/{post_id}`
 - `POST /api/marketing/posts/{post_id}/approve`
-- `GET /api/marketing/connections`
-- `POST /api/marketing/connections/{platform}/oauth/start`
-- `GET /api/marketing/connections/{platform}/oauth/callback`
-- `POST /api/marketing/posts/{post_id}/publish`
-- `GET /api/marketing/publish-jobs`
+- `GET /api/marketing/connections` (disabled placeholder)
+- `POST /api/marketing/posts/{post_id}/publish` (intentionally disabled)
 
-Every route except the OAuth callback must require an authenticated and authorized user. The publish route must verify approval against the current content revision and create idempotent per-platform jobs.
+## Local setup
 
-## Approval required before implementation
+1. Open a terminal in `D:\Development\Clarioft Technologies\backend`.
+2. Run `.\venv\Scripts\python.exe scripts\configure_marketing_admin.py`.
+3. Enter the administrator email and a unique password of at least 14 characters when prompted. Password is stored as a salted PBKDF2 hash in the ignored `.env` file; do not paste it into chat or commit it.
+4. Restart the local API process so it reloads `backend/.env`.
+5. Keep the local development database URL as `sqlite:///./marketing_studio_local.db`. This is not the production database setting.
 
-Before adding database models or migrations, confirm:
+The frontend local `.env.local` uses `MARKETING_API_PROXY_TARGET=http://127.0.0.1:8000`. The backend runs locally on port 8000 and the frontend on port 3000.
 
-1. The intended first use is Clarioft's own marketing workspace (single organization), not a multi-client SaaS product yet.
-2. PostgreSQL is the approved persistence store for this feature and which development/production database should be used.
-3. The authentication approach and administrator identity.
-4. Whether to proceed with the proposed tables and API surface.
+## Verification
 
-Until those points are approved, implementation remains limited to the existing frontend and safe local-only draft convenience. Social publishing stays disabled.
+- Backend automated suite: 19 tests passing.
+- Frontend changed-file ESLint: passing.
+- TypeScript check: passing.
+- Next.js production build: passing.
+- Local migration: applied and Alembic reports `20261218_01 (head)`.
+- Local API is reachable through the Next.js same-origin proxy. Unauthenticated requests correctly receive HTTP 401.
+- Full repository ESLint still reports five pre-existing apostrophe-escaping errors in `frontend/src/components/ContactForm.tsx`; that unrelated file was not changed.
+
+## Not implemented yet
+
+- Production PostgreSQL provisioning, credentials and migration.
+- Administrator login verification in the browser (requires the owner to run the local setup script).
+- Per-platform target records and platform-specific caption/media variations.
+- OAuth state/callback handling and encrypted provider token storage.
+- Social publishing adapters, idempotent worker execution and provider result reconciliation.
+- Multi-user roles, customer workspaces and tenant isolation.
+- Backups, production secrets management, monitoring and rate limiting for login.
+
+## Next acceptance gate
+
+After the owner configures the local administrator, verify sign-in, draft creation, save, refresh persistence, approval, edit-after-approval invalidation, and sign-out. Only then select/provision a dedicated PostgreSQL database and prepare a reviewed production migration. Do not point this feature at another Clarioft product database or a customer database.

@@ -202,6 +202,31 @@ def test_mcp_initialize_and_list_tools(client, monkeypatch):
     assert "create_campaign_bundle" in names
     assert "create_post" in names
     assert "update_post" in names
+    assert "get_brand_identity" in names
+
+
+def test_mcp_brand_identity_is_available_as_a_tool(client, monkeypatch):
+    monkeypatch.setenv("MARKETING_MCP_TOKEN", "test-secret-token-long-enough-0123456789")
+    headers = {
+        "Authorization": "Bearer test-secret-token-long-enough-0123456789",
+        "Accept": "application/json, text/event-stream",
+    }
+    response = client.post("/api/marketing/mcp", headers=headers, json={
+        "jsonrpc": "2.0",
+        "id": 12,
+        "method": "tools/call",
+        "params": {"name": "get_brand_identity", "arguments": {}},
+    })
+    assert response.status_code == 200
+    result = response.json()["result"]
+    payload = json.loads(result["content"][0]["text"])
+    guide = payload["brand_guide"]
+    assert payload["source"] == "BRAND.md"
+    assert payload["resource_uri"] == "clarioft://brand/identity"
+    assert "Clarioft Technologies" in guide
+    assert "Simplifying Business Through Technology" in guide
+    assert "#19C6B1" in guide
+    assert "#101F30" in guide
 
 
 def test_mcp_campaign_bundle_saves_posts_as_drafts(client, monkeypatch):

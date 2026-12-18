@@ -78,6 +78,19 @@ def brand_identity() -> str:
 
 
 @mcp.tool(
+    title="Get official Clarioft brand identity",
+    annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
+)
+def get_brand_identity() -> dict[str, str]:
+    """Return the official Clarioft brand guide as text for clients that expose tools but not MCP resources."""
+    return {
+        "source": "BRAND.md",
+        "resource_uri": "clarioft://brand/identity",
+        "brand_guide": _brand_identity(),
+    }
+
+
+@mcp.tool(
     title="List campaigns",
     annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False),
 )
